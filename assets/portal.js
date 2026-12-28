@@ -1,10 +1,10 @@
 // Customer portal: sign in by email link, then see only your own cards and batches.
-import { db, logout } from "./firebase.js?v=20261228175842";
+import { db, logout } from "./firebase.js?v=20261228180616";
 import { collection, query, where, getDocs, getDoc, doc, onSnapshot, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { $, esc, mountDashboard, createLightbox } from "./ui.js?v=20261228175842";
-import { setupGate, gateMarkup } from "./gate.js?v=20261228175842";
-import { contact, emailSend } from "./firebase-config.js?v=20261228175842";
-import { layout, btn, small, STAFF_SITE } from "./mail.js?v=20261228175842";
+import { $, esc, mountDashboard, createLightbox } from "./ui.js?v=20261228180616";
+import { setupGate, gateMarkup } from "./gate.js?v=20261228180616";
+import { contact, emailSend } from "./firebase-config.js?v=20261228180616";
+import { layout, btn, small, STAFF_SITE } from "./mail.js?v=20261228180616";
 
 const views = ["gate", "loading", "none", "dash"];
 const show = v => views.forEach(id => { $("#" + id).hidden = id !== v; });

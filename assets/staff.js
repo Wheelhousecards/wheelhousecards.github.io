@@ -1,5 +1,5 @@
 // Staff app: consignors, listings, batches, imports and bulk edits, all synced live through Firestore.
-import { db, logout } from "./firebase.js?v=20261228175842";
+import { db, logout } from "./firebase.js?v=20261228180616";
 import {
   collection, doc, onSnapshot, getDoc, getDocs, query, where, orderBy, limit,
   writeBatch, runTransaction, setDoc, updateDoc, deleteDoc, serverTimestamp
@@ -10,10 +10,10 @@ import {
   isLot, lotLine, cardDetailHtml, createModal, loadFullPhoto, cardPayout,
   isDropoff, ITEM_STAT, dropoffSummary, itemShare, itemPct, shareText, cardSplit, splitLine, splitOf, askMinText,
   statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver
-} from "./ui.js?v=20261228175842";
-import { setupGate, gateMarkup } from "./gate.js?v=20261228175842";
-import { emailSend, contact } from "./firebase-config.js?v=20261228175842";
-import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261228175842";
+} from "./ui.js?v=20261228180616";
+import { setupGate, gateMarkup } from "./gate.js?v=20261228180616";
+import { emailSend, contact } from "./firebase-config.js?v=20261228180616";
+import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261228180616";
 
 /* ---------- state ---------- */
 // Cards still in play (being curated, live, sold-unpaid, unsold) stay synced live. Paid-out and returned
@@ -181,6 +181,7 @@ function listen() {
     const pool = s.docs.find(d => d.id === "pcsPool"); S.pool = pool ? (pool.data().rows || []) : [];
     const fa = s.docs.find(d => d.id === "fanAuctions"); S.fanEnds = fa ? (fa.data().ends || {}) : {};
     const sy = s.docs.find(d => d.id === "sync"); S.lastSync = sy ? sy.data() : null;
+    const se = s.docs.find(d => d.id === "settings"); S.settings = se ? se.data() : {};
     S.imports = s.docs.filter(d => d.id.startsWith("imp-")).map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.id.localeCompare(a.id));
     render();
   }, () => {}));
@@ -2649,38 +2650,53 @@ function outboxItems() {
     const r = receiptEmail(null, { lot: l }); out.push({ key: "rcpt:" + l.id, kind: "Receipt", c, what: `drop-off SKU ${l.sku}`, m: r.m, onSent: r.onSent }); });
   return out;
 }
+// Test mode (on until you switch it off): Send all goes to consignment@ only, labeled with the customer it was for,
+// and the emails stay in the list so the real ones can go out later.
+const testMode = () => S.settings?.liveEmails !== true;
 async function sendEmail(c, m) {
+  const t = testMode();
   const r = await fetch("https://api.emailjs.com/api/v1.0/email/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
     service_id: emailSend.serviceId, template_id: emailSend.templateId, user_id: emailSend.publicKey,
-    template_params: { to_email: c.email, to_name: c.name, subject: m.subject, message: m.body, html: m.html(""), reply_to: contact.email, bcc: contact.email } }) });
+    template_params: t ? { to_email: contact.email, to_name: "Wheelhouse Consignment", subject: `[TEST, for ${c.name} <${c.email}>] ${m.subject}`, message: m.body, html: m.html(""), reply_to: contact.email, bcc: "" }
+      : { to_email: c.email, to_name: c.name, subject: m.subject, message: m.body, html: m.html(""), reply_to: contact.email, bcc: contact.email } }) });
   if (!r.ok) throw new Error(await r.text());
 }
 const obBox = createModal(), obSkip = new Set();
+let confirmLive = false;
 function openOutbox() {
   const items = outboxItems();
   obBox.open(`<div style="display:grid;gap:12px">
     <h2>Emails to send</h2>
-    ${items.length ? `<p class="muted" style="margin:0;font-size:13px">Untick any you don’t want to send now (they stay here). Click a subject to preview it. Each goes to the customer with a copy to ${esc(contact.email)}.</p>
+    <label class="itype" style="padding:8px 10px;${testMode() ? "background:var(--gold-soft);" : ""}"><input type="checkbox" id="ob-test"${testMode() ? " checked" : ""}><span><b>Test mode</b><small>${testMode() ? `On: Send all goes only to ${esc(contact.email)}, labeled with who it was for. Customers get nothing, and the emails stay here for when you go live.` : "Off: Send all emails the customers."}</small></span></label>
+    ${items.length ? `<p class="muted" style="margin:0;font-size:13px">Untick any you don’t want to send now (they stay here). Click a subject to preview it.${testMode() ? "" : ` Each goes to the customer with a copy to ${esc(contact.email)}.`}</p>
     <ul class="ob-list" style="list-style:none;margin:0;padding:0;display:grid;gap:8px">${items.map(it => `<li data-k="${esc(it.key)}" style="border:1px solid #e3e6ea;border-radius:8px;padding:8px 10px;display:grid;gap:4px">
       <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-ob="${esc(it.key)}"${obSkip.has(it.key) ? "" : " checked"}><span><b>${esc(it.kind)}</b> · ${esc(it.c.name)} <span class="code">${esc(it.c.code || "")}</span> · ${esc(it.what)}<br><button class="linkbtn" type="button" data-obprev="${esc(it.key)}">${esc(it.m.subject)}</button></span></label>
       <iframe hidden data-obframe="${esc(it.key)}" title="Preview" style="width:100%;height:420px;border:1px solid #ccc;border-radius:6px;background:#e9ebee"></iframe></li>`).join("")}</ul>
-    <div class="row">${canSend() ? `<button class="btn" type="button" id="ob-send">Send all (${items.filter(i => !obSkip.has(i.key)).length})</button>` : '<span class="need">Sending from the app isn’t set up.</span>'}<button class="btn ghost" type="button" id="ob-close">Close</button><span class="detect" id="ob-msg" role="status"></span></div>`
+    <div class="row">${canSend() ? `<button class="btn" type="button" id="ob-send">${testMode() ? "Send test to consignment@" : "Send all"} (${items.filter(i => !obSkip.has(i.key)).length})</button>` : '<span class="need">Sending from the app isn’t set up.</span>'}<button class="btn ghost" type="button" id="ob-close">Close</button><span class="detect" id="ob-msg" role="status"></span></div>`
     : `<p class="muted">Nothing to send right now. Sold notices, price requests, reminders and receipts show up here after a Daily sync or when you log a drop-off.</p><div class="row"><button class="btn ghost" type="button" id="ob-close">Close</button></div>`}
   </div>`);
   const body = obBox.body, find = k => items.find(i => i.key === k);
+  $("#ob-test", body).addEventListener("change", async e => {
+    const live = !e.target.checked;
+    if (live && !confirmLive) { confirmLive = true; e.target.checked = true; $("#ob-msg", body) && ($("#ob-msg", body).textContent = ""); e.target.closest("label").querySelector("small").textContent = "Untick again to confirm: from then on, Send all emails customers for real."; return; }
+    confirmLive = false;
+    try { await setDoc(doc(db, "meta", "settings"), { ...(S.settings || {}), liveEmails: live, liveEmailsBy: me, liveEmailsAt: now() }); S.settings = { ...(S.settings || {}), liveEmails: live }; } catch (err) { console.error(err); }
+    openOutbox();
+  });
   $("#ob-close", body).addEventListener("click", () => obBox.close());
-  body.addEventListener("change", e => { const k = e.target.dataset.ob; if (!k) return; e.target.checked ? obSkip.delete(k) : obSkip.add(k); const b = $("#ob-send", body); if (b) b.textContent = `Send all (${items.filter(i => !obSkip.has(i.key)).length})`; });
+  body.addEventListener("change", e => { const k = e.target.dataset.ob; if (!k) return; e.target.checked ? obSkip.delete(k) : obSkip.add(k); const b = $("#ob-send", body); if (b) b.textContent = `${testMode() ? "Send test to consignment@" : "Send all"} (${items.filter(i => !obSkip.has(i.key)).length})`; });
   body.addEventListener("click", e => { const k = e.target.dataset.obprev; if (!k) return; const f = body.querySelector(`[data-obframe="${CSS.escape(k)}"]`); if (!f) return; if (f.hidden) f.srcdoc = find(k).m.html(""); f.hidden = !f.hidden; });
   $("#ob-send", body)?.addEventListener("click", async e => {
     const go = items.filter(i => !obSkip.has(i.key)); if (!go.length) return;
     e.target.disabled = true; let sent = 0; const failed = [];
     for (const it of go) {
       $("#ob-msg", body).textContent = `Sending ${sent + failed.length + 1} of ${go.length}…`;
-      try { await sendEmail(it.c, it.m); sent++; try { await it.onSent(); } catch (err) { console.error(err); } body.querySelector(`li[data-k="${CSS.escape(it.key)}"]`)?.remove(); }
+      try { await sendEmail(it.c, it.m); sent++; if (!testMode()) { try { await it.onSent(); } catch (err) { console.error(err); } body.querySelector(`li[data-k="${CSS.escape(it.key)}"]`)?.remove(); } }
       catch (err) { console.error(err); failed.push(it); }
     }
-    $("#ob-msg", body).textContent = `Sent ${sent} email${sent === 1 ? "" : "s"}.` + (failed.length ? ` ${failed.length} didn’t go through (still listed). If EmailJS says you’re over your monthly limit, the rest can go next month or on a paid plan.` : "");
-    e.target.disabled = false; e.target.textContent = `Send all (${failed.length})`; if (!failed.length) e.target.hidden = true;
+    $("#ob-msg", body).textContent = (testMode() ? `Test mode: sent ${sent} email${sent === 1 ? "" : "s"} to ${contact.email} only. Nothing went to customers, and they’re still listed here.` : `Sent ${sent} email${sent === 1 ? "" : "s"}.`) + (failed.length ? ` ${failed.length} didn’t go through (still listed). If EmailJS says you’re over your monthly limit, the rest can go next month or on a paid plan.` : "");
+    e.target.disabled = false;
+    if (!testMode()) { e.target.textContent = `Send all (${failed.length})`; if (!failed.length) e.target.hidden = true; }
     render();
   });
 }
