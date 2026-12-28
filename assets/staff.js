@@ -1,5 +1,5 @@
 // Staff app: consignors, listings, batches, imports and bulk edits, all synced live through Firestore.
-import { db, logout } from "./firebase.js?v=20261228161754";
+import { db, logout } from "./firebase.js?v=20261228175842";
 import {
   collection, doc, onSnapshot, getDoc, getDocs, query, where, orderBy, limit,
   writeBatch, runTransaction, setDoc, updateDoc, deleteDoc, serverTimestamp
@@ -10,10 +10,10 @@ import {
   isLot, lotLine, cardDetailHtml, createModal, loadFullPhoto, cardPayout,
   isDropoff, ITEM_STAT, dropoffSummary, itemShare, itemPct, shareText, cardSplit, splitLine, splitOf, askMinText,
   statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver
-} from "./ui.js?v=20261228161754";
-import { setupGate, gateMarkup } from "./gate.js?v=20261228161754";
-import { emailSend, contact } from "./firebase-config.js?v=20261228161754";
-import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261228161754";
+} from "./ui.js?v=20261228175842";
+import { setupGate, gateMarkup } from "./gate.js?v=20261228175842";
+import { emailSend, contact } from "./firebase-config.js?v=20261228175842";
+import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261228175842";
 
 /* ---------- state ---------- */
 // Cards still in play (being curated, live, sold-unpaid, unsold) stay synced live. Paid-out and returned
@@ -78,6 +78,24 @@ const now = () => new Date().toISOString();
 
 const views = ["gate", "loading", "denied", "staff", "cust"];
 const show = v => views.forEach(id => { $("#" + id).hidden = id !== v; });
+// New tabbed layout (staff-new.html): the same panels, split into Today / Intake / Cards / Consignors / Payouts / Tools.
+const TABS = document.body.dataset.layout === "tabs";
+function setTab(t, keepScroll) {
+  if (!TABS || !document.querySelector(`[data-pane="${t}"]`)) return;
+  document.querySelectorAll("[data-pane]").forEach(p => { p.hidden = p.dataset.pane !== t; });
+  document.querySelectorAll("#apptabs [data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === t)));
+  ui.tab = t; try { localStorage.setItem("wh-staff-tab", t); } catch (e) {}
+  if (!keepScroll) window.scrollTo(0, 0);
+}
+// Show a panel or element: switches to its tab first in the tabbed layout, then scrolls to it.
+function reveal(el, opts = { block: "start" }) {
+  if (!el) return;
+  const pane = el.closest && el.closest("[data-pane]");
+  if (TABS && pane && pane.hidden) setTab(pane.dataset.pane, true);
+  const fold = el.closest && el.closest("details"); if (fold && !fold.open) fold.open = true;
+  if (ui.mode !== "staff" && $("#m-staff")) $("#m-staff").click();
+  el.scrollIntoView(opts);
+}
 
 /* ---------- Firestore helpers ---------- */
 const col = name => collection(db, name);
@@ -205,7 +223,7 @@ $("#back").addEventListener("click", backToStaff);
 function render() {
   if (!["customers", "listings", "batches"].every(k => ready.has(k))) return;
   if (ui.mode === "staff") renderStaff(); else renderCust();
-  renderSync();
+  renderSync(); if (TABS) renderToday();
 }
 function renderCust() {
   if (!custById(ui.cv)) ui.cv = [...S.customers].sort(byName)[0]?.id || "";
@@ -368,7 +386,7 @@ function bellItems() {
 }
 function renderBell() {
   const items = bellItems(), n = items.reduce((t, x) => t + x.n, 0);
-  $("#bell").hidden = false;
+  $("#bell").hidden = TABS;
   $("#bell-n").hidden = !n; $("#bell-n").textContent = n > 99 ? "99+" : n;
   $("#bell").setAttribute("aria-label", n ? `Notifications: ${n} need attention` : "Notifications: all caught up");
   $("#bell-panel").innerHTML = `<div class="bell-h">Needs your attention</div>` + (items.length ? items.map(it => `<div class="bell-item">
@@ -380,7 +398,7 @@ const bellClose = () => { $("#bell-panel").hidden = true; $("#bell").setAttribut
 $("#bell").addEventListener("click", e => { e.stopPropagation(); const open = $("#bell-panel").hidden; $("#bell-panel").hidden = !open; $("#bell").setAttribute("aria-expanded", String(open)); });
 $("#bell-panel").addEventListener("click", e => {
   const go = e.target.dataset.bellGo; if (go === "sync" && /Emails to send/.test(e.target.textContent)) { bellClose(); openOutbox(); return; }
-  if (go) { bellClose(); if (ui.mode !== "staff") $("#m-staff")?.click(); $("#" + go)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  if (go) { bellClose(); if (ui.mode !== "staff") $("#m-staff")?.click(); reveal($("#" + go), { behavior: "smooth", block: "start" }); }
   if (e.target.closest("[data-open]")) bellClose();
 });
 document.addEventListener("click", e => { if (!$("#bell-panel").hidden && !e.target.closest(".bellwrap")) bellClose(); });
@@ -396,7 +414,7 @@ $("#fa-body").addEventListener("click", e => {
   LEDGER_FILTERS.forEach(x => { $(x).value = ""; }); document.querySelectorAll(".filters .csearch").forEach(b => { b.value = ""; });
   $("#f-q").value = k; $("#f-plat").value = "fan"; ui.section = "all"; ui.sort = "auc";
   if (ui.view !== "play") setView("play");
-  renderLedger(); $("#ledger").scrollIntoView({ behavior: "smooth", block: "start" });
+  renderLedger(); reveal($("#ledger"), { behavior: "smooth", block: "start" });
   lmsg(`Showing the cards in ${k}. Set each one to Sold and enter its price. “Clear filters” shows every card again.`);
 });
 function renderLedger() {
@@ -459,6 +477,7 @@ function renderLedger() {
   };
   tb.innerHTML = shown.length ? shown.map(l => {
     const c = custById(l.cust), on = ui.sel.has(l.id);
+    if (TABS) return batchHead(l) + ledgerRowRO(l, c, on, custSel);
     return batchHead(l) + `<tr data-id="${l.id}"${on ? ' class="on"' : ""}>
       <td><input type="checkbox" class="sel" aria-label="Select SKU ${esc(l.sku)}"${on ? " checked" : ""}></td>
       <td class="code num"><button class="linkbtn code" type="button" data-open="${l.id}" aria-label="Details for SKU ${esc(l.sku)}">${esc(l.sku)}</button>${l.batch && batchById(l.batch) ? `<div class="cert">${esc(l.batch)}</div>` : ""}</td>
@@ -651,6 +670,10 @@ function openDetail(id) {
       <div class="f w6"><h3>Edit</h3></div>
       <div class="f w6"><label for="d-title">Card</label><input id="d-title" value="${v(l.title)}"></div>
       ${isDropoff(l) ? "" : `<div class="f"><label for="d-plat">Auction house</label><select id="d-plat">${Object.entries(PLAT).filter(([k]) => k !== "shibe" || k === l.plat).map(([k, n]) => `<option value="${k}"${k === l.plat ? " selected" : ""}>${n}</option>`).join("")}</select></div>`}
+      ${isDropoff(l) ? "" : `<div class="f w3"><label for="d-cust">Consignor</label><select id="d-cust">${l.cust && custById(l.cust) ? "" : '<option value="">Needs consignor…</option>'}${custOptions(l.cust)}</select></div>
+      <div class="f"><label for="d-status">Status</label><select id="d-status">${Object.keys(STAT).filter(k => k !== "removed" && (k !== "archived" || l.status === "archived")).map(k => `<option value="${k}"${k === l.status ? " selected" : ""}>${STAT[k]}</option>`).join("")}</select></div>
+      <div class="f"><label for="d-format">Format</label><select id="d-format"><option value="auction"${l.format !== "bin" ? " selected" : ""}>Auction</option><option value="bin"${l.format === "bin" ? " selected" : ""}>Buy It Now</option></select></div>
+      <div class="f"><label for="d-sold">Sold date</label><input id="d-sold" type="date" value="${v(String(l.soldDate || "").slice(0, 10))}"></div>`}
       <div class="f"><label for="d-grade">Grade</label><input id="d-grade" value="${v(l.grade === "Ungraded" ? "" : l.grade)}" placeholder="Ungraded"></div>
       <div class="f"><label for="d-cert">Cert #</label><input id="d-cert" value="${v(l.cert)}" style="font-family:var(--mono)"></div>
       <div class="f"><label for="d-period">${l.plat === "pcs" ? "Payout month" : "Auction / period"}</label><input id="d-period" value="${v(l.period)}" placeholder="${l.plat === "pcs" ? "October 2026" : "WA180"}"></div>
@@ -839,13 +862,13 @@ detail.body.addEventListener("click", e => {
   const c = custById(profileCust); if (!c) return;
   detail.close();
   if (a === "view") { ui.cv = c.id; setMode("cust"); }
-  if (a === "edit") { $("#c-q").value = ""; renderCustList(); $("#custList").querySelector(`[data-edit="${c.id}"]`)?.click(); $("#custForm").scrollIntoView({ block: "center" }); }
-  if (a === "cards") { ["#f-q", "#f-plat", "#f-st", "#f-batch", "#f-added"].forEach(x => { $(x).value = ""; }); $("#f-cust").innerHTML = custOptions(c.id, true); $("#f-cust").value = c.id; setView("all"); $("#ledger").scrollIntoView({ block: "start" }); }
+  if (a === "edit") { $("#c-q").value = ""; renderCustList(); $("#custList").querySelector(`[data-edit="${c.id}"]`)?.click(); reveal($("#custForm"), { block: "center" }); }
+  if (a === "cards") { ["#f-q", "#f-plat", "#f-st", "#f-batch", "#f-added"].forEach(x => { $(x).value = ""; }); $("#f-cust").innerHTML = custOptions(c.id, true); $("#f-cust").value = c.id; setView("all"); reveal($("#ledger"), { block: "start" }); }
 });
 detail.body.addEventListener("submit", async e => {
   if (e.target.id !== "d-form") return;
   e.preventDefault();
-  const l = S.listings.find(x => x.id === openCard); if (!l) return;
+  const l = S.all.find(x => x.id === openCard); if (!l) return;
   const num = id => { const x = parseFloat($(id).value); return isNaN(x) ? null : Math.round(x * 100) / 100; };
   const url = $("#d-url").value.trim(), d = url ? detect(url) : null;
   if (url && !d) { $("#d-msg").textContent = "That link isn’t from Fanatics Collect or eBay."; return; }
@@ -856,6 +879,12 @@ detail.body.addEventListener("submit", async e => {
   if ($("#d-plat") && $("#d-plat").value !== l.plat) patch.plat = $("#d-plat").value; // picking an auction house by hand wins
   if (patch.plat === "store" && l.status === "curating") patch.status = "live";
   if (url && l.status === "curating") patch.status = "live";
+  if ($("#d-cust") && $("#d-cust").value && $("#d-cust").value !== l.cust) { patch.cust = $("#d-cust").value; patch.custEmail = emailOf(patch.cust); }
+  if ($("#d-format") && $("#d-format").value !== (l.format === "bin" ? "bin" : "auction")) patch.format = $("#d-format").value;
+  if ($("#d-status") && $("#d-status").value !== l.status) patch.status = $("#d-status").value;
+  const sd = $("#d-sold")?.value || "", st = patch.status || l.status;
+  if (sd && sd !== String(l.soldDate || "").slice(0, 10)) patch.soldDate = sd;
+  else if (["sold", "pending", "paid"].includes(st) && !l.soldDate && !sd) patch.soldDate = now();
   const ok = await guarded($("#d-msg"), async () => { await updateDoc(listingRef(l.id), { ...patch, updatedAt: serverTimestamp() }); return true; });
   if (ok) { Object.assign(l, patch); openDetail(l.id); $("#d-msg").textContent = "Saved."; }
 });
@@ -1694,13 +1723,13 @@ $("#b-body").addEventListener("click", async e => {
   if (a === "receipt") { e.target.disabled = true; try { await openReceipt(b); } finally { e.target.disabled = false; } return; }
   if (a === "cards") {
     ["#f-q", "#f-plat", "#f-st"].forEach(s => { $(s).value = ""; }); $("#f-cust").value = ""; $("#f-batch").value = id; bDelArm = ""; renderLedger();
-    $("#ledger").scrollIntoView({ block: "start" });
+    reveal($("#ledger"), { block: "start" });
   }
   if (a === "edit") {
     editingBatch = id; bDelArm = ""; $("#b-cust").value = b.cust || ""; $("#b-plat").value = b.plat; $("#b-cards").value = b.cards || "";
     $("#b-recv").value = b.recv || ""; $("#b-ship").value = b.ship || ""; $("#b-notes").value = S.notes[id] || ""; pending = (b.photos || []).map(p => ({ ...p }));
     $("#b-save").textContent = `Save ${id}`; $("#b-cancel").hidden = false; $("#b-msg").textContent = ""; renderPending();
-    $("#batches").scrollIntoView({ block: "start" });
+    reveal($("#batches"), { block: "start" });
   }
   if (a === "del") {
     if (bDelArm !== id) { bDelArm = id; renderBatches(); return; }
@@ -2456,7 +2485,7 @@ $("#i-go").addEventListener("click", async () => {
     if (!r) { $("#i-go").disabled = false; return; }
     closeImport();
     $("#i-msg").textContent = `Added ${r.added} cards to the sorting list` + (r.items ? ` and updated ${r.items} cards in ${r.lots} drop-off SKU${r.lots === 1 ? "" : "s"}` : "") + ".";
-    if (r.added) $("#pcsort").scrollIntoView({ block: "start" });
+    if (r.added) reveal($("#pcsort"), { block: "start" });
     return;
   }
   // Auction end dates that came in with the sheet also fill the Fanatics auction end-dates panel.
@@ -2504,7 +2533,7 @@ $("#i-go").addEventListener("click", async () => {
     msg += ` ${plural(res.unassigned.length)} need a consignor. They’re selected in the list below: pick a consignor in the bar and click Assign, or use the dropdown on each row.`;
   }
   $("#i-msg").textContent = msg; renderLedger();
-  if (res.unassigned.length) $("#ledger").scrollIntoView({ block: "start" });
+  if (res.unassigned.length) reveal($("#ledger"), { block: "start" });
 });
 
 /* ---------- Daily sync + Emails to send ----------
@@ -2663,7 +2692,7 @@ function renderSync() {
 $("#ob-open")?.addEventListener("click", openOutbox);
 (() => {
   const SITE_ORIGIN = location.origin;
-  const code = `(async()=>{const SITE=${JSON.stringify(SITE_ORIGIN)},PAGE=SITE+${JSON.stringify(location.pathname.includes("/consignment/staff") ? "/consignment/staff/" : location.pathname)}+"#sync";
+  const code = `(async()=>{const SITE=${JSON.stringify(SITE_ORIGIN)},PAGE=SITE+${JSON.stringify(location.pathname.includes("/consignment/") ? location.pathname.replace(/index\.html$/, "") : location.pathname)}+"#sync";
 if(!/(^|\\.)fanaticscollect\\.com$/.test(location.hostname)){alert("Open fanaticscollect.com (signed in) first, then click Daily sync.");return}
 const here=[...new Set([...document.querySelectorAll('a[href*="/weekly/"],a[href*="/premier/"],a[href*="/fixed/"],a[href*="/buy-now/"]')].map(a=>"https://www.fanaticscollect.com"+new URL(a.href).pathname))];
 const w=window.open(PAGE,"whsync");if(!w){alert("Your browser blocked the Wheelhouse tab. Allow pop-ups for fanaticscollect.com and click Daily sync again.");return}
@@ -2679,3 +2708,61 @@ let tries=0;const ping=setInterval(()=>{if(started||++tries>300){clearInterval(p
   el.addEventListener("click", e => { e.preventDefault(); $("#sync-bm-msg").textContent = "Drag this button onto your bookmarks bar, then click the bookmark while you’re on fanaticscollect.com."; });
   $("#sync-bm-copy")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText(el.href); $("#sync-bm-msg").textContent = "Copied. Right-click your bookmarks bar → Add page, name it “Daily sync”, and paste into the URL box."; } catch (err) { $("#sync-bm-msg").textContent = "Your browser blocked copying. Drag the button instead."; } });
 })();
+
+
+/* ---------- Tabbed layout: Today tab, tab bar, read-only card rows ---------- */
+function ledgerRowRO(l, c, on, custSel) {
+  const price = l.price != null && l.price !== "" ? money(+l.price) : '<span class="muted">—</span>';
+  const ask = l.status === "awaitprice" ? `<div class="cert ${l.askPrice != null ? "ask-in" : ""}">${l.askPrice != null ? `Customer asked ${money(l.askPrice)}${askMinText(l)}` : "Waiting on customer’s price"}</div>` : "";
+  const auc = l.plat === "fan" && l.format !== "bin" && l.period ? esc(l.period) + (l.ends ? `<div class="cert">ends ${fmtDay(String(l.ends).slice(0, 10))}</div>` : "") : '<span class="muted">—</span>';
+  return `<tr data-id="${l.id}" class="ro${on ? " on" : ""}" title="Click to open and edit">
+    <td><input type="checkbox" class="sel" aria-label="Select SKU ${esc(l.sku)}"${on ? " checked" : ""}></td>
+    <td class="code num"><button class="linkbtn code" type="button" data-open="${l.id}" aria-label="Details for SKU ${esc(l.sku)}">${esc(l.sku)}</button>${l.batch && batchById(l.batch) ? `<div class="cert">${esc(l.batch)}</div>` : ""}</td>
+    <td>${c ? `<span class="code">${esc(c.code)}</span> <button class="linkbtn" type="button" data-cust="${c.id}">${esc(c.name)}</button>` : `<select data-f="cust" aria-label="Assign a consignor to SKU ${esc(l.sku)}" style="border-color:var(--paid)"><option value="">Needs consignor…</option>${custSel}</select>`}</td>
+    <td><span class="chip ${l.plat}">${l.plat === "fan" ? "Fanatics" : l.plat === "pcs" ? "PCS / eBay" : esc(PLAT[l.plat] || l.plat || "")}</span></td>
+    <td class="title">${l.photo ? `<img src="${l.photo.thumb}" alt="" style="width:28px;height:28px;object-fit:cover;border-radius:4px;vertical-align:middle;margin-right:6px">` : ""}${esc(l.title)}${isLot(l) ? `<div class="cert">${esc(lotLine(l))}</div>` : ""}</td>
+    <td>${gradeHtml(l, true)}</td>
+    <td>${isDropoff(l) ? "Auction" : l.format === "bin" ? "Buy It Now" : "Auction"}</td>
+    <td class="num">${price}${ask}${l.soldDate && ["sold", "pending", "paid", "archived"].includes(l.status) ? `<div class="cert">sold ${fmtDay(String(l.soldDate).slice(0, 10))}</div>` : ""}</td>
+    <td class="num">${auc}</td>
+    <td><span class="st ${l.status}">${STAT[l.status] || l.status}</span>${l.status === "archived" ? '<div class="cert">Hidden from customer</div>' : ""}</td>
+    <td>${l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">Open</a>` : '<span class="muted">No link</span>'}</td></tr>`;
+}
+function renderToday() {
+  const all = bellItems(), n = all.reduce((t, x) => t + x.n, 0);
+  const items = all.filter(it => !/sent an asking price/.test(it.title)); // shown in full in the alert just above
+  const tn = $("#tab-today-n"); if (tn) { tn.hidden = !n; tn.textContent = n > 99 ? "99+" : n; }
+  const cc = $("#c-count"); if (cc) cc.textContent = `${S.customers.filter(c => !isHouse(c)).length} consignors`;
+  const td = $("#t-date"); if (td) td.textContent = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  const mk = new Date().toISOString().slice(0, 7), M = lastMonthKey();
+  const live = S.active.filter(l => l.status === "live" && !isHouse(custById(l.cust))).length;
+  const cur = S.active.filter(l => l.status === "curating" && !isHouse(custById(l.cust))).length;
+  const soldM = S.all.filter(l => ["sold", "pending", "paid", "archived"].includes(l.status) && String(l.soldDate || "").startsWith(mk) && !isHouse(custById(l.cust)) && !isDropoff(l));
+  const due = S.customers.filter(c => !isHouse(c)).reduce((t, c) => t + owedFor(c, S.active, { through: monthEnd(M) }).amount, 0);
+  const st = $("#t-stats");
+  if (st) st.innerHTML = [["Live", live.toLocaleString(), "cards listed"], ["Being curated", cur.toLocaleString(), "waiting on a listing"], [`Sold in ${monthLabel(mk)}`, soldM.length.toLocaleString(), money(soldM.reduce((t, l) => t + (+l.price || 0), 0)) + " in sales"], [`${monthLabel(M)} payouts`, money(due), "due around the 5th"]]
+    .map(([k, v, sub]) => `<div class="t-stat"><div class="muted">${esc(k)}</div><b>${esc(v)}</b><div class="muted" style="font-size:12px">${esc(sub)}</div></div>`).join("");
+  const box = $("#todo"); if (!box || box.contains(document.activeElement)) return;
+  box.innerHTML = items.length ? items.map(it => `<div class="todo-item${it.n ? "" : " quiet"}">
+      <div><div class="bell-t">${esc(it.title)}</div>${it.sub ? `<div class="muted" style="font-size:12px">${esc(it.sub)}</div>` : ""}
+      ${it.list ? `<ul>${it.list.map(x => `<li><button class="linkbtn" type="button" data-open="${x.id}">${esc(x.text)}</button></li>`).join("")}${it.more > 0 ? `<li class="muted">and ${it.more} more</li>` : ""}</ul>` : ""}</div>
+      ${it.go ? `<button class="btn ${it.n ? "" : "ghost "}sm" type="button" data-bell-go="${it.go}">${esc(it.goText)}</button>` : ""}</div>`).join("")
+    : '<div class="muted" style="padding:6px 0">All caught up. Nothing needs you right now.</div>';
+}
+if (TABS) {
+  $("#apptabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) setTab(b.dataset.tab); });
+  let t0 = "today"; try { t0 = localStorage.getItem("wh-staff-tab") || "today"; } catch (e) {}
+  setTab(t0, true);
+  $("#todo").addEventListener("click", e => {
+    const go = e.target.dataset.bellGo; if (!go) return;
+    if (go === "sync" && /Emails to send/.test(e.target.textContent)) { openOutbox(); return; }
+    reveal($("#" + go), { behavior: "smooth", block: "start" });
+  });
+  // Click anywhere on a card row (not on a control) to open it.
+  $("#tbody").addEventListener("click", e => {
+    if (e.target.closest("input,select,button,a,label")) return;
+    const tr = e.target.closest("tr[data-id]"); if (tr) openDetail(tr.dataset.id);
+  });
+  // Edit a consignor: open the folded form.
+  $("#custList").addEventListener("click", e => { if (e.target.closest("[data-edit]")) { $("#c-add").open = true; } }, true);
+}
