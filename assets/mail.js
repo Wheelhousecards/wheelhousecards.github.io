@@ -1,7 +1,7 @@
 // Branded HTML emails (the Wheelhouse layout: logo, dashed rules, big centered greeting, "Please note" payout terms).
 // Every email also keeps a plain-text version: it's what "Open in email app" uses, and what EmailJS sends
 // until the template body is switched to {{{html}}}.
-import { esc, money, splitOf, PLAT } from "./ui.js?v=20261124122525";
+import { esc, money, splitOf, PLAT } from "./ui.js?v=20261228161754";
 
 export const SITE = "https://wheelhousecards.github.io/consignment";
 export const STAFF_SITE = "https://wheelhousecards.github.io/consignment/staff";
@@ -24,8 +24,8 @@ export function rateNotes(c, plats, { calc = false, basis = null, only = null } 
     out.push(calc ? "Ungraded cards: $5.00 authentication fee." : "Ungraded cards will be subject to a $5.00 fee for authentication services passed on by the auctioneer/platform.");
   }
   if (plats.includes("pcs")) {
-    const b = basis || c?.pcsBasis || "net";
-    out.push(`${calc ? "PC Sportscards: " : "Cards sold through PC Sportscards are paid out to owner at "}${pct(splitOf(c, "pcsRate"))} of ${b === "net" ? "the amount PC Sportscards pays Wheelhouse after their selling fees" : "the final sale price"}.`);
+    const b = basis || c?.pcsBasis || "sale";
+    out.push(`${calc ? "PC Sportscards: " : "Cards sold through PC Sportscards are paid out to owner at "}${pct(splitOf(c, "pcsRate"))} of ${b === "net" ? "the sale price after PC Sportscards’ selling fees" : "the final sale price"}.`);
     if (!calc) out.push("Cards that don’t sell are not charged anything.");
   }
   if (plats.includes("store")) out.push(`${calc ? "In-store sales: " : "Cards sold in a Wheelhouse store are paid out to owner at "}${pct(splitOf(c, "rate"))} of the sale price.`);

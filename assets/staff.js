@@ -1,5 +1,5 @@
 // Staff app: consignors, listings, batches, imports and bulk edits, all synced live through Firestore.
-import { db, logout } from "./firebase.js?v=20261124122525";
+import { db, logout } from "./firebase.js?v=20261228161754";
 import {
   collection, doc, onSnapshot, getDoc, getDocs, query, where, orderBy, limit,
   writeBatch, runTransaction, setDoc, updateDoc, deleteDoc, serverTimestamp
@@ -10,10 +10,10 @@ import {
   isLot, lotLine, cardDetailHtml, createModal, loadFullPhoto, cardPayout,
   isDropoff, ITEM_STAT, dropoffSummary, itemShare, itemPct, shareText, cardSplit, splitLine, splitOf, askMinText,
   statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver
-} from "./ui.js?v=20261124122525";
-import { setupGate, gateMarkup } from "./gate.js?v=20261124122525";
-import { emailSend, contact } from "./firebase-config.js?v=20261124122525";
-import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261124122525";
+} from "./ui.js?v=20261228161754";
+import { setupGate, gateMarkup } from "./gate.js?v=20261228161754";
+import { emailSend, contact } from "./firebase-config.js?v=20261228161754";
+import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261228161754";
 
 /* ---------- state ---------- */
 // Cards still in play (being curated, live, sold-unpaid, unsold) stay synced live. Paid-out and returned
@@ -162,6 +162,7 @@ function listen() {
     const c = s.docs.find(d => d.id === "counters"); S.counters = c ? c.data() : {};
     const pool = s.docs.find(d => d.id === "pcsPool"); S.pool = pool ? (pool.data().rows || []) : [];
     const fa = s.docs.find(d => d.id === "fanAuctions"); S.fanEnds = fa ? (fa.data().ends || {}) : {};
+    const sy = s.docs.find(d => d.id === "sync"); S.lastSync = sy ? sy.data() : null;
     S.imports = s.docs.filter(d => d.id.startsWith("imp-")).map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.id.localeCompare(a.id));
     render();
   }, () => {}));
@@ -204,6 +205,7 @@ $("#back").addEventListener("click", backToStaff);
 function render() {
   if (!["customers", "listings", "batches"].every(k => ready.has(k))) return;
   if (ui.mode === "staff") renderStaff(); else renderCust();
+  renderSync();
 }
 function renderCust() {
   if (!custById(ui.cv)) ui.cv = [...S.customers].sort(byName)[0]?.id || "";
@@ -355,6 +357,9 @@ function bellItems() {
   if (revs.length) out.push({ n: revs.length, title: `${revs.length} sale${revs.length === 1 ? "" : "s"} reversed after payout`, sub: "Absorbed by Wheelhouse unless you choose to deduct it.", list: revs.map(({ l, x }) => ({ id: l.id, text: `${l.sku} · ${custById(l.cust)?.name || ""} · ${x.title.slice(0, 40)} · ${money(x.reversal.amount)}` })) });
   const unsorted = (S.pool || []).filter(r => !r.hidden).length;
   if (unsorted) out.push({ n: 1, title: `${unsorted.toLocaleString()} PC Sportscards card${unsorted === 1 ? "" : "s"} to sort`, sub: "Assign them to each customer’s drop-off SKU.", go: "pcsort", goText: "Sort them" });
+  const ob = outboxItems().length;
+  if (ob) out.push({ n: ob, title: `${ob} customer email${ob === 1 ? "" : "s"} ready to send`, sub: "Sold notices, price requests, reminders and receipts. One click sends them all.", go: "sync", goText: "Open Emails to send" });
+  if (!S.lastSync || daysSince(S.lastSync.at) >= 1.5) out.push({ n: 0, title: S.lastSync ? "Daily sync hasn’t run since " + fmtDay(S.lastSync.at.slice(0, 10)) : "Daily sync hasn’t run yet", sub: "Click the Daily sync bookmark on fanaticscollect.com.", go: "sync", goText: "Show me" });
   if (new Date().getDate() <= 10) {
     const M = lastMonthKey(), due = S.customers.filter(c => !isHouse(c)).map(c => owedFor(c, S.active, { through: monthEnd(M) })).filter(o => o.amount > 0.004);
     if (due.length) out.push({ n: 1, title: `${monthLabel(M)} payouts are due`, sub: `${due.length} consignor${due.length === 1 ? "" : "s"} · ${money(due.reduce((t, o) => t + o.amount, 0))} · pay around the 5th.`, go: "payouts", goText: "Open Payouts" });
@@ -374,7 +379,8 @@ function renderBell() {
 const bellClose = () => { $("#bell-panel").hidden = true; $("#bell").setAttribute("aria-expanded", "false"); };
 $("#bell").addEventListener("click", e => { e.stopPropagation(); const open = $("#bell-panel").hidden; $("#bell-panel").hidden = !open; $("#bell").setAttribute("aria-expanded", String(open)); });
 $("#bell-panel").addEventListener("click", e => {
-  const go = e.target.dataset.bellGo; if (go) { bellClose(); if (ui.mode !== "staff") $("#m-staff")?.click(); $("#" + go)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  const go = e.target.dataset.bellGo; if (go === "sync" && /Emails to send/.test(e.target.textContent)) { bellClose(); openOutbox(); return; }
+  if (go) { bellClose(); if (ui.mode !== "staff") $("#m-staff")?.click(); $("#" + go)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
   if (e.target.closest("[data-open]")) bellClose();
 });
 document.addEventListener("click", e => { if (!$("#bell-panel").hidden && !e.target.closest(".bellwrap")) bellClose(); });
@@ -683,7 +689,7 @@ function openDropDetail(l) {
       <div class="f"><label for="dx-date">Dropped off</label><input id="dx-date" type="date" value="${v(l.dropDate)}"></div>
       <div class="f"><label for="dx-n">Cards dropped off</label><input id="dx-n" type="number" min="0" step="1" value="${l.expected || ""}"></div>
       <div class="f"><label for="dx-pct">Customer’s %</label><input id="dx-pct" type="number" step="0.5" min="0" max="100" value="${l.split ?? ""}" placeholder="${splitOf(custById(l.cust), "pcsRate")}% (their rate)"></div>
-      <div class="f"><label for="dx-basis">% is of</label><select id="dx-basis"><option value="">${custById(l.cust)?.pcsBasis === "sale" ? "Their setting: the sale price" : "Their setting: PC’s payout after fees"}</option><option value="sale"${l.basis === "sale" ? " selected" : ""}>The sale price</option><option value="net"${l.basis === "net" ? " selected" : ""}>PC’s payout after fees</option></select></div>
+      <div class="f"><label for="dx-basis">% is of</label><select id="dx-basis"><option value="">${custById(l.cust)?.pcsBasis === "net" ? "Their setting: PC’s payout after fees" : "Their setting: the sale price"}</option><option value="sale"${l.basis === "sale" ? " selected" : ""}>The sale price</option><option value="net"${l.basis === "net" ? " selected" : ""}>PC’s payout after fees</option></select></div>
       <div class="f"><label for="dx-batch">PC batch</label><select id="dx-batch"><option value="">No batch</option>${pcsBatches(l.cust).map(b => `<option value="${b.id}"${b.id === l.batch ? " selected" : ""}>Batch ${esc(b.id)}</option>`).join("")}</select></div>
       <div class="f w6"><label for="dx-cust">Customer</label><select id="dx-cust">${custOptions(l.cust)}</select></div>
       <div class="f w6"><div class="row"><button class="btn" type="submit">Save changes</button><span class="detect" id="dx-fmsg" role="status"></span></div></div>
@@ -1203,10 +1209,18 @@ async function receiptPhoto(b) {
 }
 // Receipt for a batch, or for a drop-off with no batch (pass { lot }).
 async function openReceipt(b, { lot = null } = {}) {
-  if (lot && !b) b = { id: "", cust: lot.cust, cards: (lot.items || []).length || lot.expected || 0, recv: lot.dropDate || (lot.added || "").slice(0, 10), plat: lot.plat || "pcs", photos: lot.photos || [] };
+  if (lot && !b) b = lotAsBatch(lot);
   const c = custById(b.cust); if (!c?.email) return;
-  const first = (c.name || "").split(/\s+/)[0] || "there";
   const photo = await receiptPhoto(b);
+  const r = receiptEmail(b, { lot, photo });
+  openMail(c, null, r.m, { title: "Receipt email", photo, out: lot ? "#dx-msg" : "#b-msg", onSent: r.onSent });
+}
+const lotAsBatch = lot => ({ id: "", cust: lot.cust, cards: (lot.items || []).length || lot.expected || 0, recv: lot.dropDate || (lot.added || "").slice(0, 10), plat: lot.plat || "pcs", photos: lot.photos || [] });
+// The receipt email itself (also used by the Emails to send list).
+function receiptEmail(b, { lot = null, photo = null } = {}) {
+  if (lot && !b) b = lotAsBatch(lot);
+  const c = custById(b.cust);
+  const first = (c.name || "").split(/\s+/)[0] || "there";
   const body = [`Hi ${first},`, "",
     `Thanks for consigning with Wheelhouse. This is your receipt: we received ${b.cards ? `${b.cards} card${b.cards === 1 ? "" : "s"}` : "your cards"} from you on ${fmtDay(b.recv)} (${b.id ? `batch ${b.id}` : `SKU ${lot?.sku || ""}`}), to be sold through ${PLAT[b.plat] || "our auction partners"}.`, "",
     photo && emailSend.attachments ? "A photo of the cards you dropped off is attached for both of our records." : null, photo && emailSend.attachments ? "" : null,
@@ -1227,10 +1241,8 @@ async function openReceipt(b, { lot = null } = {}) {
       + `<p style="margin:0 0 12px">You can follow every card in your Wheelhouse customer portal. As each one is listed and sold, you’ll see its status, the sale price and what you’ll receive.${hasPhotos ? " Your drop-off photos are there too." : ""}</p>`
       + btn("View your cards", SITE) + small(`wheelhousecards.github.io/consignment<br>Sign in with this email address (${esc(c.email)}). The first time, choose “Create account” with that same email.`),
     notes, foot: [`Receipt for ${esc(ref)}${n ? ` · ${n} card${n === 1 ? "" : "s"}` : ""} · received ${esc(fmtDay(b.recv))}`, questions()] });
-  openMail(c, null, { subject: `Wheelhouse has accepted ${accepted} into consignment`, html, body: body.replace(/\n\nThanks,\nWheelhouse$/, () => [...textNotes("Please note:", notes), "", `Receipt for ${ref}`, "", "Thanks,", "Wheelhouse"].join("\n")) }, {
-    title: "Receipt email", photo, out: lot ? "#dx-msg" : "#b-msg",
-    onSent: () => b.id ? updateDoc(doc(db, "batches", b.id), { receiptAt: now() }) : updateDoc(listingRef(lot.id), { receiptAt: now() }),
-  });
+  return { c, m: { subject: `Wheelhouse has accepted ${accepted} into consignment`, html, body: body.replace(/\n\nThanks,\nWheelhouse$/, () => [...textNotes("Please note:", notes), "", `Receipt for ${ref}`, "", "Thanks,", "Wheelhouse"].join("\n")) },
+    onSent: () => b.id ? updateDoc(doc(db, "batches", b.id), { receiptAt: now() }) : updateDoc(listingRef(lot.id), { receiptAt: now() }) };
 }
 /* ---------- Fanatics auction end dates ---------- */
 // One end date per Fanatics Auction #, copied onto every card with that # so customers can see it.
@@ -2494,3 +2506,176 @@ $("#i-go").addEventListener("click", async () => {
   $("#i-msg").textContent = msg; renderLedger();
   if (res.unassigned.length) $("#ledger").scrollIntoView({ block: "start" });
 });
+
+/* ---------- Daily sync + Emails to send ----------
+   The "Daily sync" bookmark runs on fanaticscollect.com in your own signed-in browser. It opens this page (#sync),
+   this page sends back the link of every live Fanatics card, the bookmark reads each card's Fanatics page
+   (status, hammer / Buy It Now price, sold date, auction #, end date) and posts the results here. This page then
+   applies them like a "Fanatics export + links" import (undo-able from Recent imports) and lines up customer emails
+   in "Emails to send" for one Send all. Nothing is emailed without that click. */
+const SYNC_START = "2026-12-28"; // sold notices and auto-receipts only for sales and drop-offs from this day on
+const FAN_ORIGIN = /^https:\/\/(www\.)?fanaticscollect\.com$/;
+const SYNC_HEAD = ["Card", "Grade", "Cert #", "Link", "Auction #", "Lot", "Auction ends", "Price", "Status", "Sold date"];
+const daysSince = iso => iso ? (Date.now() - Date.parse(String(iso).slice(0, 10) + "T12:00:00")) / 864e5 : Infinity;
+const syncBox = createModal();
+let syncSrc = null, syncSent = false;
+const syncDataReady = () => ["customers", "listings", "batches"].every(k => ready.has(k));
+function syncSay(html) { if (!syncBox.isOpen || !$("#sync-out", syncBox.body)) syncBox.open(`<div style="display:grid;gap:12px" id="sync-out"></div>`); $("#sync-out", syncBox.body).innerHTML = html; }
+function syncSendUrls() {
+  if (!syncSrc || syncSent || !syncDataReady()) return;
+  syncSent = true;
+  const urls = [...new Set(S.active.filter(l => l.plat === "fan" && l.url && ["live", "curating", "awaitprice", "pending"].includes(l.status)).map(l => l.url.split("?")[0]))];
+  try { syncSrc.w.postMessage({ t: "wh-urls", urls }, syncSrc.o); } catch (e) { console.error(e); }
+  syncSay(`<h2>Daily sync</h2><p>Checking ${urls.length} live Fanatics card${urls.length === 1 ? "" : "s"}${urls.length ? " plus any new listings on your Fanatics page" : ""}. Keep the Fanatics tab open until this finishes.</p><div class="muted" id="sync-prog"></div>`);
+}
+window.addEventListener("message", e => {
+  const d = e.data;
+  if (!FAN_ORIGIN.test(e.origin) || !d || typeof d !== "object" || (window.opener && e.source !== window.opener)) return;
+  if (d.t === "wh-hello") { syncSrc = { w: e.source, o: e.origin }; syncSendUrls(); }
+  else if (d.t === "wh-progress") { const p = syncBox.body && $("#sync-prog", syncBox.body); if (p) p.textContent = `Read ${d.n} of ${d.of} cards…`; }
+  else if (d.t === "wh-rows" && Array.isArray(d.rows)) runSync(d.rows.filter(Array.isArray).slice(0, 3000)).catch(err => { console.error(err); syncSay(`<h2>Daily sync</h2><p class="need">Something went wrong applying the results. Nothing after the error was saved. Try the bookmark again.</p>`); });
+});
+if (location.hash === "#sync") { try { history.replaceState(null, "", location.pathname); } catch (err) {} }
+setInterval(syncSendUrls, 1000);
+
+async function runSync(rows) {
+  await loadHistory();
+  // Read the rows exactly like a Fanatics export, with "Cards not on the site" set to leave them out.
+  const saved = imp, b = $("#i-batch"), u = $("#i-unm"), bv = b?.value, uv = u?.value;
+  imp = { file: "Daily sync", headers: SYNC_HEAD, rows: rows.map(r => SYNC_HEAD.map((h, i) => String(r[i] ?? ""))), map: guessMap(SYNC_HEAD, "fan") };
+  if (b) b.value = ""; if (u) u.value = "skip";
+  let plan; try { plan = planFan(); } finally { imp = saved; if (b) b.value = bv; if (u) u.value = uv; }
+  const ups = plan.filter(p => p.act === "update" && p.patch), notOnSite = plan.filter(p => p.act === "skip" && /^Not on the site/.test(p.why));
+  const add = {}; plan.forEach(p => { if (p.period && p.ends && isAuctionNo(p.period)) add[p.period] = p.ends; });
+  if (Object.keys(add).length) { try { const ends = { ...(S.fanEnds || {}), ...add }; await setDoc(doc(db, "meta", "fanAuctions"), { ends, updatedAt: now() }); S.fanEnds = ends; } catch (e) { console.error(e); } }
+  const before = ups.map(p => ({ id: p.target.id, before: Object.fromEntries(Object.keys(p.patch).map(k => [k, p.target[k] ?? null])) }));
+  for (let i = 0; i < ups.length; i += 400) await commit(ups.slice(i, i + 400).map(p => upd(p.target.id, p.patch)));
+  await logImport({ kind: "fan", file: `Daily sync ${today()}`, created: [], updated: before });
+  // Paid cards drop off customers' lists a month after their payout (they stay under Archived for staff).
+  const toArchive = S.all.filter(l => l.status === "paid" && !isDropoff(l) && l.paidOut && daysSince(l.paidOut) > 31);
+  for (let i = 0; i < toArchive.length; i += 400) await commit(toArchive.slice(i, i + 400).map(archivePatch));
+  const sold = ups.filter(p => p.patch.status === "sold"), unsold = ups.filter(p => p.patch.status === "unsold"), live = ups.filter(p => p.patch.status === "live");
+  const other = ups.length - sold.length - unsold.length - live.length;
+  const summary = { at: now(), by: me, checked: rows.length, sold: sold.length, unsold: unsold.length, live: live.length, other, archived: toArchive.length, notOnSite: notOnSite.length };
+  try { await setDoc(doc(db, "meta", "sync"), summary); } catch (e) { console.error(e); }
+  const line = p => `<li>SKU ${esc(p.target.sku)} · ${esc(custById(p.target.cust)?.name || "No consignor")} · ${esc(p.target.title.length > 60 ? p.target.title.slice(0, 58) + "…" : p.target.title)}${p.patch.status === "sold" ? ` · <b>${money(p.patch.price)}</b>` : ""}</li>`;
+  const sec = (title, list, note = "") => list.length ? `<div><b>${title}</b>${note ? `<div class="muted" style="font-size:12px">${note}</div>` : ""}<ul class="ask-list">${list.slice(0, 40).map(line).join("")}${list.length > 40 ? `<li class="muted">and ${list.length - 40} more</li>` : ""}</ul></div>` : "";
+  const ob = outboxItems();
+  syncSay(`<h2>Daily sync done</h2>
+    <p>Checked ${rows.length} Fanatics card${rows.length === 1 ? "" : "s"}. ${ups.length ? `Updated ${plural(ups.length)} (undo from Recent imports in the import panel).` : "Nothing new to update."}</p>
+    ${sec(`Sold (${sold.length})`, sold, "Marked sold at the hammer or Buy It Now price. The customer's share is worked out from it.")}
+    ${sec(`Didn’t sell (${unsold.length})`, unsold, "Marked unsold. Relist them or return them to the customer.")}
+    ${sec(`Now live (${live.length})`, live)}
+    ${other ? `<div class="muted">${other} other card${other === 1 ? "" : "s"} got a new auction #, end date or link.</div>` : ""}
+    ${toArchive.length ? `<div class="muted">Archived ${plural(toArchive.length)} paid out more than a month ago (hidden from customers, still under Archived).</div>` : ""}
+    ${notOnSite.length ? `<div class="muted">${notOnSite.length} listing${notOnSite.length === 1 ? "" : "s"} on Fanatics didn’t match a card on the site (for example Wheelhouse’s own cards). Use “Grab Fanatics links” and the import if you want to add them.</div>` : ""}
+    <div class="row">${ob.length ? `<button class="btn" type="button" id="sync-ob">Review and send ${ob.length} email${ob.length === 1 ? "" : "s"}</button>` : '<span class="muted">No customer emails to send.</span>'}<button class="btn ghost" type="button" id="sync-close">Close</button></div>`);
+  $("#sync-ob", syncBox.body)?.addEventListener("click", () => { syncBox.close(); openOutbox(); });
+  $("#sync-close", syncBox.body)?.addEventListener("click", () => syncBox.close());
+  render();
+}
+
+// "Your card sold" summary: one email per customer covering every card that sold since their last notice.
+function soldEmail(c, ls) {
+  const money = n => "$" + (+n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); // exact cents in this email
+  const first = (c.name || "").split(/\s+/)[0] || "there", n = ls.length;
+  const rows = ls.map(l => ({ l, get: cardPayout(l, c) ?? 0 }));
+  const total = rows.reduce((t, r) => t + r.get, 0);
+  const months = [...new Set(ls.map(l => monthKey(l.soldDate)).filter(Boolean))].sort();
+  const nextLabel = k => { const [y, m] = k.split("-").map(Number); return monthLabel(`${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}`); };
+  const when = months.length === 1 ? `in your ${monthLabel(months[0])} payout, around the 5th of ${nextLabel(months[0])}` : "in your monthly payout, around the 5th of the month after each sale";
+  const plats = [...new Set(ls.map(l => l.plat))], notes = rateNotes(c, plats, { calc: true });
+  const html = note => layout({ greet: `Good news, ${first}!`, head: n === 1 ? "Your card sold." : `${n} of your cards sold.`, big: money(total), sub: "your share", note,
+    body: stmtTable(rows.map(({ l, get }) => ({ title: l.title, sku: l.sku, sold: fmtDay(String(l.soldDate || "").slice(0, 10)).replace(/, \d{4}$/, ""), sale: money(l.price), amt: money(get) })), money(total))
+      + box("When you’ll be paid", `${esc(when)}, subject to bidder payment.`) + btn("See your cards", SITE) + small("wheelhousecards.github.io/consignment"),
+    notesTitle: "How this was calculated:", notes, foot: [questions()] });
+  const body = [`Hi ${first},`, "", n === 1 ? "Good news: your card sold." : `Good news: ${n} of your cards sold.`, "",
+    ...rows.map(({ l, get }) => `- SKU ${l.sku} · ${l.title}: sold ${fmtDay(String(l.soldDate || "").slice(0, 10))} for ${money(l.price)} · you get ${money(get)}`), "",
+    `Your share: ${money(total)}`, `You’ll be paid ${when}, subject to bidder payment.`, "", `See all your cards anytime at ${SITE}`,
+    ...textNotes("How this was calculated:", notes), "", "Thanks,", "Wheelhouse"].join("\n");
+  return { subject: n === 1 ? `Your card sold: ${money(total)} for you` : `${n} of your cards sold: ${money(total)} for you`, html, body };
+}
+
+// Everything that's due to go out, worked out live from the data (like the bell). Sending one marks it done.
+function outboxItems() {
+  if (!syncDataReady()) return [];
+  const out = [], mailable = c => c && c.email && !isHouse(c) && c.notify !== false;
+  const byCust = (ls) => { const m = new Map(); ls.forEach(l => { const a = m.get(l.cust) || m.set(l.cust, []).get(l.cust); a.push(l); }); return m; };
+  // Sold summaries
+  const soldNew = S.active.filter(l => ["sold", "pending"].includes(l.status) && !isDropoff(l) && !l.soldNoticeAt && String(l.soldDate || "").slice(0, 10) >= SYNC_START && l.price > 0);
+  byCust(soldNew).forEach((ls, cid) => { const c = custById(cid); if (!mailable(c)) return; ls.sort((a, b) => (a.soldDate || "").localeCompare(b.soldDate || ""));
+    out.push({ key: "sold:" + cid, kind: "Sold", c, what: `${plural(ls.length)} sold`, m: soldEmail(c, ls), onSent: () => commit(ls.map(l => upd(l.id, { soldNoticeAt: now() }))) }); });
+  // Price requests and reminders (first reminder after 3 days, then weekly)
+  const waiting = S.active.filter(l => l.status === "awaitprice" && l.askPrice == null);
+  byCust(waiting).forEach((ls, cid) => { const c = custById(cid); if (!mailable(c)) return; ls.sort((a, b) => (a.sku || "").localeCompare(b.sku || ""));
+    const fresh = ls.filter(l => !l.askReqAt), asked = ls.filter(l => l.askReqAt);
+    const last = asked.map(l => l.askRemAt || l.askReqAt).sort().pop(), dueRem = asked.length && daysSince(last) >= (asked.some(l => l.askRemAt) ? 7 : 3);
+    if (fresh.length) out.push({ key: "ask:" + cid, kind: "Price request", c, what: `asking price for ${plural(ls.length)}`, m: priceRequestEmail(c, ls), onSent: () => commit(ls.map(l => upd(l.id, l.askReqAt ? { askRemAt: now() } : { askReqAt: now() }))) });
+    else if (dueRem) out.push({ key: "rem:" + cid, kind: "Price reminder", c, what: `reminder for ${plural(ls.length)}`, m: priceRequestEmail(c, ls), onSent: () => commit(ls.map(l => upd(l.id, { askRemAt: now() }))) });
+  });
+  // Receipts for batches and drop-offs logged since the sync started
+  S.batches.filter(b => !b.receiptAt && b.cust && String(b.recv || "") >= SYNC_START).forEach(b => { const c = custById(b.cust); if (!mailable(c)) return;
+    const r = receiptEmail(b); out.push({ key: "rcpt:" + b.id, kind: "Receipt", c, what: `batch ${b.id}`, m: r.m, onSent: r.onSent }); });
+  S.active.filter(l => isDropoff(l) && !l.receiptAt && !l.batch && String(l.dropDate || l.added || "").slice(0, 10) >= SYNC_START).forEach(l => { const c = custById(l.cust); if (!mailable(c)) return;
+    const r = receiptEmail(null, { lot: l }); out.push({ key: "rcpt:" + l.id, kind: "Receipt", c, what: `drop-off SKU ${l.sku}`, m: r.m, onSent: r.onSent }); });
+  return out;
+}
+async function sendEmail(c, m) {
+  const r = await fetch("https://api.emailjs.com/api/v1.0/email/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+    service_id: emailSend.serviceId, template_id: emailSend.templateId, user_id: emailSend.publicKey,
+    template_params: { to_email: c.email, to_name: c.name, subject: m.subject, message: m.body, html: m.html(""), reply_to: contact.email, bcc: contact.email } }) });
+  if (!r.ok) throw new Error(await r.text());
+}
+const obBox = createModal(), obSkip = new Set();
+function openOutbox() {
+  const items = outboxItems();
+  obBox.open(`<div style="display:grid;gap:12px">
+    <h2>Emails to send</h2>
+    ${items.length ? `<p class="muted" style="margin:0;font-size:13px">Untick any you don’t want to send now (they stay here). Click a subject to preview it. Each goes to the customer with a copy to ${esc(contact.email)}.</p>
+    <ul class="ob-list" style="list-style:none;margin:0;padding:0;display:grid;gap:8px">${items.map(it => `<li data-k="${esc(it.key)}" style="border:1px solid #e3e6ea;border-radius:8px;padding:8px 10px;display:grid;gap:4px">
+      <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-ob="${esc(it.key)}"${obSkip.has(it.key) ? "" : " checked"}><span><b>${esc(it.kind)}</b> · ${esc(it.c.name)} <span class="code">${esc(it.c.code || "")}</span> · ${esc(it.what)}<br><button class="linkbtn" type="button" data-obprev="${esc(it.key)}">${esc(it.m.subject)}</button></span></label>
+      <iframe hidden data-obframe="${esc(it.key)}" title="Preview" style="width:100%;height:420px;border:1px solid #ccc;border-radius:6px;background:#e9ebee"></iframe></li>`).join("")}</ul>
+    <div class="row">${canSend() ? `<button class="btn" type="button" id="ob-send">Send all (${items.filter(i => !obSkip.has(i.key)).length})</button>` : '<span class="need">Sending from the app isn’t set up.</span>'}<button class="btn ghost" type="button" id="ob-close">Close</button><span class="detect" id="ob-msg" role="status"></span></div>`
+    : `<p class="muted">Nothing to send right now. Sold notices, price requests, reminders and receipts show up here after a Daily sync or when you log a drop-off.</p><div class="row"><button class="btn ghost" type="button" id="ob-close">Close</button></div>`}
+  </div>`);
+  const body = obBox.body, find = k => items.find(i => i.key === k);
+  $("#ob-close", body).addEventListener("click", () => obBox.close());
+  body.addEventListener("change", e => { const k = e.target.dataset.ob; if (!k) return; e.target.checked ? obSkip.delete(k) : obSkip.add(k); const b = $("#ob-send", body); if (b) b.textContent = `Send all (${items.filter(i => !obSkip.has(i.key)).length})`; });
+  body.addEventListener("click", e => { const k = e.target.dataset.obprev; if (!k) return; const f = body.querySelector(`[data-obframe="${CSS.escape(k)}"]`); if (!f) return; if (f.hidden) f.srcdoc = find(k).m.html(""); f.hidden = !f.hidden; });
+  $("#ob-send", body)?.addEventListener("click", async e => {
+    const go = items.filter(i => !obSkip.has(i.key)); if (!go.length) return;
+    e.target.disabled = true; let sent = 0; const failed = [];
+    for (const it of go) {
+      $("#ob-msg", body).textContent = `Sending ${sent + failed.length + 1} of ${go.length}…`;
+      try { await sendEmail(it.c, it.m); sent++; try { await it.onSent(); } catch (err) { console.error(err); } body.querySelector(`li[data-k="${CSS.escape(it.key)}"]`)?.remove(); }
+      catch (err) { console.error(err); failed.push(it); }
+    }
+    $("#ob-msg", body).textContent = `Sent ${sent} email${sent === 1 ? "" : "s"}.` + (failed.length ? ` ${failed.length} didn’t go through (still listed). If EmailJS says you’re over your monthly limit, the rest can go next month or on a paid plan.` : "");
+    e.target.disabled = false; e.target.textContent = `Send all (${failed.length})`; if (!failed.length) e.target.hidden = true;
+    render();
+  });
+}
+function renderSync() {
+  const n = outboxItems().length, el = $("#ob-n");
+  if (el) el.textContent = n ? `(${n})` : "";
+  const ls = $("#sync-last"); if (ls) ls.textContent = S.lastSync ? `Last run ${new Date(S.lastSync.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "Not run yet";
+}
+$("#ob-open")?.addEventListener("click", openOutbox);
+(() => {
+  const SITE_ORIGIN = location.origin;
+  const code = `(async()=>{const SITE=${JSON.stringify(SITE_ORIGIN)},PAGE=SITE+${JSON.stringify(location.pathname.includes("/consignment/staff") ? "/consignment/staff/" : location.pathname)}+"#sync";
+if(!/(^|\\.)fanaticscollect\\.com$/.test(location.hostname)){alert("Open fanaticscollect.com (signed in) first, then click Daily sync.");return}
+const here=[...new Set([...document.querySelectorAll('a[href*="/weekly/"],a[href*="/premier/"],a[href*="/fixed/"],a[href*="/buy-now/"]')].map(a=>"https://www.fanaticscollect.com"+new URL(a.href).pathname))];
+const w=window.open(PAGE,"whsync");if(!w){alert("Your browser blocked the Wheelhouse tab. Allow pop-ups for fanaticscollect.com and click Daily sync again.");return}
+const grab=async l=>{try{const u=(await(await fetch(location.origin+new URL(l).pathname,{credentials:"include"})).text()).replace(/\\\\"/g,'"'),g=re=>(u.match(re)||[])[1]||"";const e=g(/"auctionEndsAt":"([^"]+)"/),st=g(/"status":"(STATUS_[A-Z_]+)"/),sold=/SOLD/.test(st)&&!/UNSOLD/.test(st),cents=re=>{const v=g(re);return v?(+v/100).toFixed(2):""},sd=g(/"collectSales":\\[\\{[^\\]]*?"soldDate":"([^"]+)"/),day=x=>x?new Date(x).toLocaleDateString("en-CA",{timeZone:"America/New_York"}):"",bin=/\\/buy-now\\//.test(l);
+return[(g(/<title>([^<]+)/).replace(/ on Fanatics Collect.*$/,"").replace(/ [|].*$/,"").replace(/&#x27;|&#39;/g,"'").replace(/&quot;/g,'"').replace(/&amp;/g,"&")),g(/"name":"Grade","value":"([^"]+)"/),g(/"name":"Certification number","value":"([^"]+)"/),l,g(/"shortName":"([A-Z]+\\d+)"/),g(/"lotString":"[A-Z]+\\d+ Lot: (\\d+)"/),day(e),sold?(bin?cents(/"collectSales":\\[\\{[^\\]]*?"soldFor":\\{"__typename":"Money","amountInCents":(\\d+)/):cents(/"currentBid":\\{"__typename":"Money","amountInCents":(\\d+)/)):bin?g(/"offers":\\{[^}]*?"price":"?([\\d.]+)/):"",sold?"Sold":/UNSOLD|PASSED|NOT_SOLD/.test(st)?"Unsold":"Live",sold?day(sd||e):""]}catch(x){return["","","",l,"","","","","",""]}};
+let started=false;window.addEventListener("message",async ev=>{if(ev.origin!==SITE||!ev.data||ev.data.t!=="wh-urls"||started)return;started=true;
+const urls=[...new Set([...here,...ev.data.urls.map(x=>"https://www.fanaticscollect.com"+new URL(x).pathname)])],rows=[];let n=0;
+for(const l of urls){rows.push(await grab(l));n++;document.title="Daily sync "+n+" of "+urls.length;if(n%5===0)w.postMessage({t:"wh-progress",n,of:urls.length},SITE);}
+w.postMessage({t:"wh-rows",rows},SITE);document.title="Daily sync sent "+rows.length+" cards to Wheelhouse";});
+let tries=0;const ping=setInterval(()=>{if(started||++tries>300){clearInterval(ping);return}try{w.postMessage({t:"wh-hello"},SITE)}catch(x){}},1000);})()`;
+  const el = $("#sync-bm"); if (!el) return;
+  el.href = "javascript:" + encodeURIComponent(code.replace(/\n/g, ""));
+  el.addEventListener("click", e => { e.preventDefault(); $("#sync-bm-msg").textContent = "Drag this button onto your bookmarks bar, then click the bookmark while you’re on fanaticscollect.com."; });
+  $("#sync-bm-copy")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText(el.href); $("#sync-bm-msg").textContent = "Copied. Right-click your bookmarks bar → Add page, name it “Daily sync”, and paste into the URL box."; } catch (err) { $("#sync-bm-msg").textContent = "Your browser blocked copying. Drag the button instead."; } });
+})();
