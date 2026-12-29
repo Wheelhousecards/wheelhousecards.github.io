@@ -1,5 +1,5 @@
 // Staff app: consignors, listings, batches, imports and bulk edits, all synced live through Firestore.
-import { db, logout } from "./firebase.js?v=20261228182621";
+import { db, logout } from "./firebase.js?v=20261229114054";
 import {
   collection, doc, onSnapshot, getDoc, getDocs, query, where, orderBy, limit,
   writeBatch, runTransaction, setDoc, updateDoc, deleteDoc, serverTimestamp
@@ -10,10 +10,10 @@ import {
   isLot, lotLine, cardDetailHtml, createModal, loadFullPhoto, cardPayout,
   isDropoff, ITEM_STAT, dropoffSummary, itemShare, itemPct, shareText, cardSplit, splitLine, splitOf, askMinText,
   statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver
-} from "./ui.js?v=20261228182621";
-import { setupGate, gateMarkup } from "./gate.js?v=20261228182621";
-import { emailSend, contact } from "./firebase-config.js?v=20261228182621";
-import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261228182621";
+} from "./ui.js?v=20261229114054";
+import { setupGate, gateMarkup } from "./gate.js?v=20261229114054";
+import { emailSend, contact } from "./firebase-config.js?v=20261229114054";
+import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261229114054";
 
 /* ---------- state ---------- */
 // Cards still in play (being curated, live, sold-unpaid, unsold) stay synced live. Paid-out and returned
@@ -377,6 +377,8 @@ function bellItems() {
   if (revs.length) out.push({ n: revs.length, title: `${revs.length} sale${revs.length === 1 ? "" : "s"} reversed after payout`, sub: "Absorbed by Wheelhouse unless you choose to deduct it.", list: revs.map(({ l, x }) => ({ id: l.id, text: `${l.sku} · ${custById(l.cust)?.name || ""} · ${x.title.slice(0, 40)} · ${money(x.reversal.amount)}` })) });
   const unsorted = (S.pool || []).filter(r => !r.hidden).length;
   if (unsorted) out.push({ n: 1, title: `${unsorted.toLocaleString()} PC Sportscards card${unsorted === 1 ? "" : "s"} to sort`, sub: "Assign them to each customer’s drop-off SKU.", go: "pcsort", goText: "Sort them" });
+  const waitPc = S.active.filter(l => isDropoff(l) && l.plat === "pcs" && l.status !== "removed" && l.expected && (l.items || []).filter(x => x.url).length < l.expected && daysSince(l.dropDate) <= 45);
+  if (waitPc.length) out.push({ n: 0, title: `${waitPc.length} PC drop-off${waitPc.length === 1 ? "" : "s"} waiting on PC Sportscards to list cards`, sub: "The morning check matches new PC listings to each drop-off’s photo and adds the eBay links.", list: waitPc.slice(0, 8).map(l => ({ id: l.id, text: `${l.sku} · ${custById(l.cust)?.name || ""} · ${(l.items || []).filter(x => x.url).length} of ${l.expected} listed` })), more: waitPc.length - 8 });
   const ob = outboxItems().length;
   if (ob) out.push({ n: ob, title: `${ob} customer email${ob === 1 ? "" : "s"} ready to send`, sub: "Sold notices, price requests, reminders and receipts. One click sends them all.", go: "sync", goText: "Open Emails to send" });
   if (!S.lastPcSync || daysSince(S.lastPcSync.at) >= 3.5) out.push({ n: 0, title: S.lastPcSync ? "PC sync hasn’t run since " + fmtDay(S.lastPcSync.at.slice(0, 10)) : "PC sync hasn’t run yet", sub: "Click the PC sync bookmark on PC Sportscards’ Consignment page (Wheelhouse account).", go: "sync", goText: "Show me" });
@@ -1092,7 +1094,7 @@ $("#ps-go").addEventListener("click", async e => {
   const cust = $("#ps-cust").value, target = $("#ps-sku").value, msg = $("#ps-msg");
   if (!custById(cust)) { msg.textContent = "Choose the customer these cards belong to."; return; }
   const picked = (S.pool || []).filter(r => psSel.has(r.pcsId)); if (!picked.length) return;
-  const items = picked.map(({ hidden, ...r }) => r);
+  const items = picked.map(({ hidden, ...r }) => r.url ? { ...r, linkedAt: r.linkedAt || now() } : r);
   e.target.disabled = true;
   const res = await guarded(msg, async () => {
     let id, sku, matched = false;
@@ -1607,6 +1609,7 @@ function renderBatches() {
     sort === "cust" ? (a, b) => nm(a).localeCompare(nm(b)) || (b.recv || "").localeCompare(a.recv || "") :
     sort === "ship" ? (a, b) => (b.ship || "9999").localeCompare(a.ship || "9999") : (a, b) => (b.recv || "").localeCompare(a.recv || ""));
   $("#b-count").textContent = `${S.batches.length} batch${S.batches.length === 1 ? "" : "es"}`;
+  if ($("#b-fold-n")) $("#b-fold-n").textContent = `(${S.batches.length})`;
   let last = null, html = "";
   list.forEach(b => {
     const c = custById(b.cust), cards = cardsIn(b.id), sold = cards.filter(isSold).length, notes = S.notes[b.id];
@@ -2420,6 +2423,7 @@ let undoArm = "";
 function renderImports() {
   const list = (S.imports || []).slice(0, 6);
   $("#imp-log").hidden = !list.length;
+  if ($("#imp-fold-n")) $("#imp-fold-n").textContent = `(${list.length})`;
   $("#imp-rows").innerHTML = list.map(x => `<div class="staff-row"><span><b>${esc(KIND[x.kind] || "Import")}</b> · ${esc(x.file || "")} · ${new Date(x.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}<span class="muted"> · ${x.created.length + (x.poolAdded?.length || 0)} added${x.updated.length ? `, ${x.updated.length} updated` : ""}</span></span>${x.undone ? `<span class="muted" style="font-size:12px">Undone. Added cards are in the Removed tab.</span>` : `<button class="btn ghost sm" type="button" data-undo="${x.id}">${undoArm === x.id ? `Click again to undo` : "Undo"}</button>`}</div>`).join("");
 }
 $("#imp-rows").addEventListener("click", async e => {
@@ -2645,6 +2649,9 @@ function outboxItems() {
     if (fresh.length) out.push({ key: "ask:" + cid, kind: "Price request", c, what: `asking price for ${plural(ls.length)}`, m: priceRequestEmail(c, ls), onSent: () => commit(ls.map(l => upd(l.id, l.askReqAt ? { askRemAt: now() } : { askReqAt: now() }))) });
     else if (dueRem) out.push({ key: "rem:" + cid, kind: "Price reminder", c, what: `reminder for ${plural(ls.length)}`, m: priceRequestEmail(c, ls), onSent: () => commit(ls.map(l => upd(l.id, { askRemAt: now() }))) });
   });
+  // PC drop-offs whose cards now have eBay links
+  listedItems().filter(x => x.ready).forEach(({ l, c, fresh }) => out.push({ key: "listed:" + l.id, kind: "Cards listed", c, what: `${plural(fresh.length)} on eBay · SKU ${l.sku}`, m: listedEmail(c, l, fresh),
+    onSent: () => { const ids = new Set(fresh.map(x => x.pcsId)); return commit([upd(l.id, { items: (l.items || []).map(x => ids.has(x.pcsId) ? { ...x, listedNoticeAt: now() } : x) })]); } }));
   // Receipts for batches and drop-offs logged since the sync started
   S.batches.filter(b => !b.receiptAt && b.cust && String(b.recv || "") >= SYNC_START).forEach(b => { const c = custById(b.cust); if (!mailable(c)) return;
     const r = receiptEmail(b); out.push({ key: "rcpt:" + b.id, kind: "Receipt", c, what: `batch ${b.id}`, m: r.m, onSent: r.onSent }); });
@@ -2713,10 +2720,12 @@ $("#ob-open")?.addEventListener("click", openOutbox);
   const SITE_ORIGIN = location.origin;
   const code = `(async()=>{const SITE=${JSON.stringify(SITE_ORIGIN)},PAGE=SITE+${JSON.stringify(location.pathname.includes("/consignment/") ? location.pathname.replace(/index\.html$/, "") : location.pathname)}+"#sync";
 if(!/(^|\\.)fanaticscollect\\.com$/.test(location.hostname)){alert("Open fanaticscollect.com (signed in) first, then click Daily sync.");return}
+const AM=location.hash.match(/whauto=([^&]+)/);let A=null;try{A=AM?JSON.parse(decodeURIComponent(AM[1])):null}catch(x){}
 const here=[...new Set([...document.querySelectorAll('a[href*="/weekly/"],a[href*="/premier/"],a[href*="/fixed/"],a[href*="/buy-now/"]')].map(a=>"https://www.fanaticscollect.com"+new URL(a.href).pathname))];
-const w=window.open(PAGE,"whsync");if(!w){alert("Your browser blocked the Wheelhouse tab. Allow pop-ups for fanaticscollect.com and click Daily sync again.");return}
+const w=A?null:window.open(PAGE,"whsync");if(!A&&!w){alert("Your browser blocked the Wheelhouse tab. Allow pop-ups for fanaticscollect.com and click Daily sync again.");return}
 const grab=async l=>{try{const u=(await(await fetch(location.origin+new URL(l).pathname,{credentials:"include"})).text()).replace(/\\\\"/g,'"'),g=re=>(u.match(re)||[])[1]||"";const e=g(/"auctionEndsAt":"([^"]+)"/),st=g(/"status":"(STATUS_[A-Z_]+)"/),sold=/SOLD/.test(st)&&!/UNSOLD/.test(st),cents=re=>{const v=g(re);return v?(+v/100).toFixed(2):""},sd=g(/"collectSales":\\[\\{[^\\]]*?"soldDate":"([^"]+)"/),day=x=>x?new Date(x).toLocaleDateString("en-CA",{timeZone:"America/New_York"}):"",bin=/\\/buy-now\\//.test(l);
 return[(g(/<title>([^<]+)/).replace(/ on Fanatics Collect.*$/,"").replace(/ [|].*$/,"").replace(/&#x27;|&#39;/g,"'").replace(/&quot;/g,'"').replace(/&amp;/g,"&")),g(/"name":"Grade","value":"([^"]+)"/),g(/"name":"Certification number","value":"([^"]+)"/),l,g(/"shortName":"([A-Z]+\\d+)"/),g(/"lotString":"[A-Z]+\\d+ Lot: (\\d+)"/),day(e),sold?(bin?cents(/"collectSales":\\[\\{[^\\]]*?"soldFor":\\{"__typename":"Money","amountInCents":(\\d+)/):cents(/"currentBid":\\{"__typename":"Money","amountInCents":(\\d+)/)):bin?g(/"offers":\\{[^}]*?"price":"?([\\d.]+)/):"",sold?"Sold":/UNSOLD|PASSED|NOT_SOLD/.test(st)?"Unsold":"Live",sold?day(sd||e):""]}catch(x){return["","","",l,"","","","","",""]}};
+if(A){const urls=[...new Set([...here,...(A.urls||[]).map(x=>"https://www.fanaticscollect.com"+new URL(x).pathname)])],rows=[];let n=0;for(const l of urls){rows.push(await grab(l));n++;document.title="Wheelhouse check "+n+" of "+urls.length}location.href=A.back+"#whrows="+encodeURIComponent(JSON.stringify({n:A.n,rows}));return}
 let started=false;window.addEventListener("message",async ev=>{if(ev.origin!==SITE||!ev.data||ev.data.t!=="wh-urls"||started)return;started=true;
 const urls=[...new Set([...here,...ev.data.urls.map(x=>"https://www.fanaticscollect.com"+new URL(x).pathname)])],rows=[];let n=0;
 for(const l of urls){rows.push(await grab(l));n++;document.title="Daily sync "+n+" of "+urls.length;if(n%5===0)w.postMessage({t:"wh-progress",n,of:urls.length},SITE);}
@@ -2806,15 +2815,16 @@ window.addEventListener("message", e => {
   const d = e.data;
   if (!PC_ORIGIN.test(e.origin) || !d || typeof d !== "object" || (window.opener && e.source !== window.opener)) return;
   if (d.t === "wh-pc-hello") { pcSrc = { w: e.source, o: e.origin }; pcReadyCheck(); }
+  else if (d.t === "wh-pc-rows" && Array.isArray(d.rows)) runPcSync(null, String(d.name || "PC export"), { rows: d.rows, links: d.links }).catch(err => { console.error(err); pcSay(`<h2>PC sync</h2><p class="need">Something went wrong reading the PC Sportscards export. Nothing after the error was saved. Try again, or upload the export on the Intake tab.</p>`); });
   else if (d.t === "wh-pc-file" && d.buf && typeof d.buf.byteLength === "number") runPcSync(d.buf, String(d.name || "PC export")).catch(err => { console.error(err); pcSay(`<h2>PC sync</h2><p class="need">Something went wrong reading the PC Sportscards export. Nothing after the error was saved. Try the bookmark again, or upload the export on the Intake tab.</p>`); });
   else if (d.t === "wh-pc-error") pcSay(`<h2>PC sync</h2><p class="need">${esc(String(d.msg || "The PC Sportscards page didn’t give us its export."))}</p>`);
 });
 if (location.hash === "#pcsync") { try { history.replaceState(null, "", location.pathname); } catch (err) {} }
-async function runPcSync(buf, name) {
-  if (!window.XLSX) throw new Error("no xlsx");
+async function runPcSync(buf, name, given = null) {
   await loadHistory();
-  const wb = XLSX.read(new Uint8Array(buf), { type: "array", cellDates: true });
-  const all = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" }).map(r => r.map(cellStr));
+  let all;
+  if (given) all = given.rows.slice(0, 3000).map(r => (Array.isArray(r) ? r : []).map(v => cellStr(v)));
+  else { if (!window.XLSX) throw new Error("no xlsx"); const wb = XLSX.read(new Uint8Array(buf), { type: "array", cellDates: true }); all = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" }).map(r => r.map(cellStr)); }
   const hi = all.findIndex(r => r.filter(Boolean).length >= 2); if (hi < 0) throw new Error("empty");
   const headers = all[hi].map((h, i) => h || `Column ${i + 1}`), rows = all.slice(hi + 1).filter(r => r.some(Boolean));
   const map = guessMap(headers, "pcs");
@@ -2829,9 +2839,10 @@ async function runPcSync(buf, name) {
   $("#it-pcs").checked = true; rec.value = "1000"; cut.value = firstOfMonth();
   let r, plan;
   try { plan = planPcs(); r = await runPcsImport(); } finally { imp = saved; if (radio) radio.checked = true; rec.value = rv; cut.value = cv; renderImport(); }
+  const lk = given?.links ? await applyPcLinks(given.links) : { n: 0 };
   const n = a => plan.filter(p => p.act === a).length;
   const st = k => plan.filter(p => p.act === "item" && p.patch?.status === k).length;
-  const summary = { at: now(), by: me, rows: rows.length, added: r.added, items: r.items, lots: r.lots, sold: st("sold") + st("awaiting"), paid: st("paid"), unsold: st("unsold") };
+  const summary = { at: now(), by: me, rows: rows.length, added: r.added, items: r.items, lots: r.lots, sold: st("sold") + st("awaiting"), paid: st("paid"), unsold: st("unsold"), links: lk.n };
   try { await setDoc(doc(db, "meta", "pcsync"), summary); } catch (e) { console.error(e); }
   pcSay(`<h2>PC sync done</h2>
     <p>Read the newest ${Math.min(1000, rows.length).toLocaleString()} of ${rows.length.toLocaleString()} rows from PC Sportscards.</p>
@@ -2839,6 +2850,7 @@ async function runPcSync(buf, name) {
       <li><b>${r.items}</b> card${r.items === 1 ? "" : "s"} updated in ${r.lots} drop-off${r.lots === 1 ? "" : "s"}${summary.sold || summary.paid || summary.unsold ? ` (${[summary.sold && `${summary.sold} sold`, summary.paid && `${summary.paid} paid by PC`, summary.unsold && `${summary.unsold} unsold`].filter(Boolean).join(", ")})` : ""}</li>
       <li><b>${r.added}</b> new card${r.added === 1 ? "" : "s"} added to <b>Sort PC Sportscards cards</b>${r.added ? " (on the Intake tab), ready to assign to each customer’s drop-off" : ""}</li>
       ${n("relist") ? `<li>${n("relist")} relist${n("relist") === 1 ? "" : "s"} matched to the original sale</li>` : ""}
+      ${given?.links ? `<li><b>${lk.n}</b> eBay link${lk.n === 1 ? "" : "s"} added to customers’ cards${lk.pool ? ` (and ${lk.pool} to cards still to sort)` : ""}</li>` : ""}
     </ul>
     <div class="muted" style="font-size:12px">Undo it from Recent imports on the Intake tab if anything looks wrong.</div>
     <div class="row">${r.added ? '<button class="btn" type="button" id="pc-sort">Sort the new cards</button>' : ""}<button class="btn ghost" type="button" id="sync-close">Close</button></div>`);
@@ -2848,23 +2860,169 @@ async function runPcSync(buf, name) {
 }
 (() => {
   const SITE = location.origin, PAGE = location.pathname.includes("/consignment/") ? location.pathname.replace(/index\.html$/, "") : location.pathname;
-  const code = `(async()=>{const SITE=${JSON.stringify(SITE)},PAGE=SITE+${JSON.stringify(PAGE)}+"#pcsync";
-if(location.hostname!=="app.pcsportscards.com"){alert("Open app.pcsportscards.com/consignment (signed into the Wheelhouse account) first, then click PC sync.");return}
-const btn=[...document.querySelectorAll("button")].find(b=>/export all/i.test(b.innerText));if(!btn){alert("Go to the Consignment page on PC Sportscards (the one with the Export All button), then click PC sync.");return}
-const w=window.open(PAGE,"whpcsync");if(!w){alert("Your browser blocked the Wheelhouse tab. Allow pop-ups for app.pcsportscards.com and click PC sync again.");return}
-const oc=URL.createObjectURL,ac=HTMLAnchorElement.prototype.click;let blob=null,name="";
-URL.createObjectURL=function(b){if(b instanceof Blob&&/sheet|excel|csv|octet/i.test(b.type||"sheet"))blob=b;return oc.call(URL,b)};
-HTMLAnchorElement.prototype.click=function(){if(/^blob:/.test(this.href)&&blob){name=this.download||"My_Consignments_Export.xlsx";return}return ac.call(this)};
-document.title="PC sync: exporting…";btn.click();
-for(let i=0;i<120&&!name;i++)await new Promise(r=>setTimeout(r,500));
-URL.createObjectURL=oc;HTMLAnchorElement.prototype.click=ac;
-let ready=false;window.addEventListener("message",e=>{if(e.origin===SITE&&e.data&&e.data.t==="wh-pc-ready")ready=true});
-let tries=0;while(!ready&&tries++<300){try{w.postMessage({t:"wh-pc-hello"},SITE)}catch(x){}await new Promise(r=>setTimeout(r,1000))}
-if(!ready){document.title="PC sync: Wheelhouse tab didn't answer";return}
-if(!blob){w.postMessage({t:"wh-pc-error",msg:"PC Sportscards didn't produce an export. Wait for their page to finish loading and click PC sync again."},SITE);return}
-const buf=await blob.arrayBuffer();w.postMessage({t:"wh-pc-file",name,buf},SITE,[buf]);document.title="PC sync sent to Wheelhouse";})()`;
+  const code = `(${pcGrab.toString()})(${JSON.stringify({ SITE, PAGE: SITE + PAGE })})`;
   const el = $("#pcsync-bm"); if (!el) return;
   el.href = "javascript:" + encodeURIComponent(code.replace(/\n/g, ""));
   el.addEventListener("click", e => { e.preventDefault(); $("#pcsync-bm-msg").textContent = "Drag this button onto your bookmarks bar, then click the bookmark on PC Sportscards’ Consignment page."; });
   $("#pcsync-bm-copy")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText(el.href); $("#pcsync-bm-msg").textContent = "Copied. Right-click your bookmarks bar → Add page, name it “PC sync”, and paste into the URL box."; } catch (err) { $("#pcsync-bm-msg").textContent = "Your browser blocked copying. Drag the button instead."; } });
 })();
+
+// Runs inside PC Sportscards' Consignment page (from the PC sync bookmark, or the morning check). Self-contained.
+async function pcGrab(cfg) {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  if (location.hostname !== "app.pcsportscards.com") { alert("Open app.pcsportscards.com/consignment (signed into the Wheelhouse account) first, then click PC sync."); return; }
+  let A = null; try { const m = location.hash.match(/whauto=([^&]+)/); A = m ? JSON.parse(decodeURIComponent(m[1])) : null; } catch (x) {}
+  for (let i = 0; i < 20 && ![...document.querySelectorAll("button")].some(b => /export all/i.test(b.innerText)); i++) await sleep(500);
+  const btn = [...document.querySelectorAll("button")].find(b => /export all/i.test(b.innerText));
+  if (!btn) { alert("Go to the Consignment page on PC Sportscards (the one with the Export All button), then click PC sync."); return; }
+  const w = A ? null : window.open(cfg.PAGE + "#pcsync", "whpcsync");
+  if (!A && !w) { alert("Your browser blocked the Wheelhouse tab. Allow pop-ups for app.pcsportscards.com and click PC sync again."); return; }
+  const send = msg => { if (A) location.href = A.back + "#whpc=" + encodeURIComponent(JSON.stringify({ n: A.n, ...msg })); else w.postMessage(msg, cfg.SITE); };
+  // 1. Catch the Export All spreadsheet before it downloads.
+  const oc = URL.createObjectURL, ac = HTMLAnchorElement.prototype.click; let blob = null, name = "";
+  URL.createObjectURL = function (b) { if (b instanceof Blob) blob = b; return oc.call(URL, b); };
+  HTMLAnchorElement.prototype.click = function () { if (/^blob:/.test(this.href) && blob) { name = this.download || "My_Consignments_Export.xlsx"; return; } return ac.call(this); };
+  document.title = "PC sync: exporting…"; btn.click();
+  for (let i = 0; i < 120 && !name; i++) await sleep(500);
+  URL.createObjectURL = oc; HTMLAnchorElement.prototype.click = ac;
+  // 2. Read the newest rows of the spreadsheet right here (the whole file is too big to pass along).
+  let rows = null;
+  try {
+    const buf = new Uint8Array(await blob.arrayBuffer()), dv = new DataView(buf.buffer);
+    let e = buf.length - 22; while (e > 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+    const files = {}; let p = dv.getUint32(e + 16, true);
+    for (let i = 0, n = dv.getUint16(e + 10, true); i < n; i++) { const nl = dv.getUint16(p + 28, true); files[new TextDecoder().decode(buf.slice(p + 46, p + 46 + nl))] = { m: dv.getUint16(p + 10, true), size: dv.getUint32(p + 20, true), off: dv.getUint32(p + 42, true) }; p += 46 + nl + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true); }
+    const read = async nm => { const f = files[nm]; if (!f) return ""; const st = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true), d = buf.slice(st, st + f.size); return f.m === 0 ? new TextDecoder().decode(d) : await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text(); };
+    const un = t => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+    const ss = [...(await read("xl/sharedStrings.xml")).matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => un([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join("")));
+    const sheetName = Object.keys(files).find(k => /^xl\/worksheets\/sheet\d*\.xml$/.test(k));
+    const xml = await read(sheetName), col = r => r.replace(/\d+/g, "").split("").reduce((t, c) => t * 26 + c.charCodeAt(0) - 64, 0) - 1;
+    rows = [];
+    for (const rm of xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
+      const r = [];
+      for (const cm of rm[1].matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const t = (cm[2].match(/t="(\w+)"/) || [])[1], body = cm[3] || "", v = (body.match(/<v>([\s\S]*?)<\/v>/) || [])[1], is = (body.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1];
+        r[col(cm[1])] = t === "s" ? ss[+v] : t === "inlineStr" ? un(is || "") : t === "str" ? un(v || "") : v == null ? "" : +v;
+      }
+      rows.push(Array.from(r, x => x ?? ""));
+      if (rows.length > 1500) break;
+    }
+    const h = rows[0] || [];
+    h.forEach((name, i) => { if (/date/i.test(String(name))) rows.slice(1).forEach(r => { if (typeof r[i] === "number" && r[i] > 20000) r[i] = new Date(Math.round((r[i] - 25569) * 864e5)).toISOString(); }); });
+  } catch (err) { rows = null; }
+  // 3. The eBay link for each of the newest cards, from the table (25 a page, newest first).
+  const links = {};
+  const scrape = () => document.querySelectorAll("tbody tr").forEach(tr => { const a = tr.querySelector('a[href*="/inventory/"]'), eb = tr.querySelector('a[href*="ebay.com/itm/"]'); const id = a && (a.href.match(/inventory\/(\d+)/) || [])[1]; if (id && eb) links[id] = eb.href.split("?")[0]; });
+  scrape();
+  for (let i = 0; i < 20; i++) {
+    const nx = [...document.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === "Go to next page" || /go to next page/i.test(b.innerText));
+    if (!nx || nx.disabled) break;
+    const first = document.querySelector("tbody tr")?.innerText; nx.click();
+    for (let k = 0; k < 20 && document.querySelector("tbody tr")?.innerText === first; k++) await sleep(150);
+    scrape(); document.title = `PC sync: reading links, page ${i + 2}`;
+  }
+  // 4. Hand it to the staff app.
+  if (!A) { let ready = false; window.addEventListener("message", ev => { if (ev.origin === cfg.SITE && ev.data && ev.data.t === "wh-pc-ready") ready = true; });
+    for (let t = 0; !ready && t < 300; t++) { try { w.postMessage({ t: "wh-pc-hello" }, cfg.SITE); } catch (x) {} await sleep(1000); }
+    if (!ready) { document.title = "PC sync: Wheelhouse tab didn't answer"; return; } }
+  if (!rows || rows.length < 2) { send({ t: "wh-pc-error", msg: "PC Sportscards didn't produce an export we could read. Wait for their page to finish loading and try again." }); return; }
+  send({ t: "wh-pc-rows", name, rows, links });
+  document.title = "PC sync sent to Wheelhouse";
+}
+
+// eBay links from PC Sportscards' table: onto cards waiting to be sorted and onto customers' drop-off cards.
+async function applyPcLinks(links) {
+  const L = new Map(Object.entries(links || {}).filter(([k, v]) => /^\d+$/.test(k) && /^https:\/\/www\.ebay\.com\/itm\//.test(String(v))));
+  if (!L.size) return { n: 0, pool: 0 };
+  let pool = 0;
+  const rows = (S.pool || []).map(r => { const u = L.get(String(r.pcsId)); if (u && r.url !== u) { pool++; return { ...r, url: u }; } return r; });
+  if (pool) await savePool(rows);
+  let n = 0; const ops = [];
+  S.all.filter(l => isDropoff(l) && l.status !== "removed").forEach(l => {
+    let ch = false;
+    const items = (l.items || []).map(x => { const u = L.get(String(x.pcsId)); if (u && x.url !== u) { ch = true; n++; return { ...x, url: u, linkedAt: x.linkedAt || now() }; } return x; });
+    if (ch) ops.push(upd(l.id, { items }));
+  });
+  for (let i = 0; i < ops.length; i += 400) await commit(ops.slice(i, i + 400));
+  return { n, pool };
+}
+
+/* ---------- Morning check (unattended) ----------
+   For the scheduled 9am run: "Start" buttons send this tab to Fanatics / PC Sportscards with a one-time code and
+   the list of cards to check. The page code (same as the bookmarks) runs there and comes straight back here with
+   the results in the address (#whrows / #whpc). Results are only applied if they carry the code this tab just
+   made, so a link from anywhere else can't change anything. */
+const AUTO_KEY = "wh-auto-code";
+function autoCode(kind) { const n = `${kind}-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`; try { localStorage.setItem(AUTO_KEY, JSON.stringify({ n, at: Date.now() })); } catch (e) {} return n; }
+function autoOk(n) { try { const v = JSON.parse(localStorage.getItem(AUTO_KEY) || "null"); if (v && v.n === n && Date.now() - v.at < 30 * 60e3) { localStorage.removeItem(AUTO_KEY); return true; } } catch (e) {} return false; }
+const BACK = () => location.origin + (location.pathname.includes("/consignment/") ? location.pathname.replace(/index\.html$/, "") : location.pathname);
+function startFanCheck() {
+  const urls = [...new Set(S.active.filter(l => l.plat === "fan" && l.url && ["live", "curating", "awaitprice", "pending"].includes(l.status)).map(l => l.url.split("?")[0]))];
+  location.href = "https://www.fanaticscollect.com/collection#whauto=" + encodeURIComponent(JSON.stringify({ n: autoCode("fan"), urls, back: BACK() }));
+}
+function startPcCheck() { location.href = "https://app.pcsportscards.com/consignment#whauto=" + encodeURIComponent(JSON.stringify({ n: autoCode("pc"), back: BACK() })); }
+$("#auto-fan")?.addEventListener("click", startFanCheck);
+$("#auto-pc")?.addEventListener("click", startPcCheck);
+let autoIn = null;
+(() => {
+  const m = location.hash.match(/^#(whrows|whpc)=(.+)$/); if (!m) return;
+  try { autoIn = { kind: m[1], data: JSON.parse(decodeURIComponent(m[2])) }; } catch (e) { autoIn = null; }
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+})();
+const autoTimer = setInterval(() => {
+  if (!autoIn || !syncDataReady()) return;
+  clearInterval(autoTimer);
+  const { kind, data } = autoIn; autoIn = null;
+  if (!data || !autoOk(data.n)) { syncSay(`<h2>Check results ignored</h2><p class="need">These results didn’t come from a check started on this page, so nothing was changed.</p>`); return; }
+  if (kind === "whrows" && Array.isArray(data.rows)) runSync(data.rows.filter(Array.isArray).slice(0, 3000)).catch(err => { console.error(err); syncSay(`<h2>Fanatics check</h2><p class="need">Something went wrong applying the results.</p>`); });
+  else if (kind === "whpc") {
+    if (data.t === "wh-pc-error") syncSay(`<h2>PC check</h2><p class="need">${esc(String(data.msg || "PC Sportscards didn’t give us its export."))}</p>`);
+    else if (Array.isArray(data.rows)) runPcSync(null, String(data.name || "PC export"), { rows: data.rows, links: data.links }).catch(err => { console.error(err); syncSay(`<h2>PC check</h2><p class="need">Something went wrong applying the results.</p>`); });
+  }
+}, 500);
+
+/* ---------- "Your cards are listed" email (PC Sportscards drop-offs) ----------
+   Once a drop-off's cards have their eBay links, the customer gets one email listing each card with its link.
+   It's ready when every card logged for the drop-off has a link, or 3 days after the first link if some are still
+   missing (PC can be slow). Cards already announced aren't announced again. */
+function listedEmail(c, l, cards) {
+  const first = (c.name || "").split(/\s+/)[0] || "there", n = cards.length, all = (l.items || []).filter(x => x.url).length;
+  const notes = rateNotes(c, ["pcs"], { basis: l.basis });
+  const html = note => layout({ greet: `Hi ${first}!`, head: `${n === 1 ? "One of your cards is" : `${n} of your cards are`} now listed on eBay.`, note,
+    body: `<p style="margin:0 0 12px">These are from the cards you dropped off on ${esc(fmtDay(l.dropDate || ""))}. They sell in PC Sportscards’ eBay auctions. Click any card to watch it.</p>`
+      + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:500px;margin:0 auto 14px;text-align:left;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#2b2f36">${cards.map(x => `<tr><td style="border-bottom:1px solid #eceef0;padding:7px 0"><a href="${esc(x.url)}" style="color:#111111">${esc(x.title)}</a></td><td style="border-bottom:1px solid #eceef0;padding:7px 0 7px 10px;text-align:right;white-space:nowrap"><a href="${esc(x.url)}" style="color:#1a5fd0;font-size:13px">View on eBay</a></td></tr>`).join("")}</table>`
+      + (l.expected && all < l.expected ? small(`${all} of the ${l.expected} cards you dropped off are listed so far. We’ll email you when the rest are up.`) : "")
+      + btn("See all your cards", SITE) + small("wheelhousecards.github.io/consignment"),
+    notes, foot: [`Drop-off SKU ${esc(l.sku)}`, questions()] });
+  const body = [`Hi ${first},`, "", `${n === 1 ? "One of your cards is" : `${n} of your cards are`} now listed on eBay through PC Sportscards:`, "",
+    ...cards.map(x => `- ${x.title}: ${x.url}`), "", ...(l.expected && all < l.expected ? [`${all} of the ${l.expected} cards you dropped off are listed so far. We’ll email you when the rest are up.`, ""] : []),
+    `See all your cards anytime at ${SITE}`, ...textNotes("Please note:", notes), "", "Thanks,", "Wheelhouse"].join("\n");
+  return { subject: `${n === 1 ? "Your card is" : `${n} of your cards are`} listed on eBay`, html, body };
+}
+function listedItems() {
+  const out = [];
+  S.active.filter(l => isDropoff(l) && l.plat === "pcs" && l.status !== "removed").forEach(l => {
+    const c = custById(l.cust); if (!c || !c.email || isHouse(c) || c.notify === false) return;
+    const fresh = (l.items || []).filter(x => x.url && !x.listedNoticeAt && !x.relistOf && !["sold", "paid", "awaiting", "unsold", "cancelled"].includes(x.status));
+    if (!fresh.length) return;
+    const linked = (l.items || []).filter(x => x.url).length, firstAt = fresh.map(x => x.linkedAt || "").filter(Boolean).sort()[0];
+    const ready = (l.expected && linked >= l.expected) || (!l.expected && daysSince(firstAt) >= 1) || daysSince(firstAt) >= 3;
+    out.push({ l, c, fresh, linked, ready });
+  });
+  return out;
+}
+
+// Tools → Clear out sold cards: every Sold, Paid and Archived card goes to the Removed tab (restorable there).
+let coArm = false;
+$("#co-go")?.addEventListener("click", async e => {
+  await loadHistory();
+  const list = S.all.filter(l => ["sold", "pending", "paid", "archived"].includes(l.status));
+  const msg = $("#co-msg");
+  if (!list.length) { msg.textContent = "There are no sold, paid or archived cards to clear out."; return; }
+  if (!coArm) { coArm = true; e.target.textContent = `Click again to remove ${list.length.toLocaleString()} cards`; msg.textContent = "They move to the Removed tab, where you can restore any of them."; return; }
+  coArm = false; e.target.disabled = true;
+  const ok = await guarded(msg, async () => { for (let i = 0; i < list.length; i += 400) { await commit(list.slice(i, i + 400).map(softRemove)); msg.textContent = `Removed ${Math.min(i + 400, list.length).toLocaleString()} of ${list.length.toLocaleString()}…`; } });
+  e.target.disabled = false; e.target.textContent = "Clear out sold cards";
+  if (ok) msg.textContent = `Done: ${list.length.toLocaleString()} sold, paid and archived cards moved to the Removed tab.`;
+  render();
+});

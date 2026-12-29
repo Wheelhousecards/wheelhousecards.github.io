@@ -92,7 +92,7 @@ tr.grp td{background:var(--sunk);font-weight:600}
 .lb button{background:rgba(255,255,255,.12);color:#fff;border:0;border-radius:50%;width:40px;height:40px;font-size:22px;cursor:pointer;flex:none}
 .lb .lb-x{position:absolute;top:calc(8px + env(safe-area-inset-top,0px));right:max(10px,env(safe-area-inset-right,0px))}
 .lb .lb-c{position:absolute;bottom:calc(12px + env(safe-area-inset-bottom,0px));left:0;right:0;text-align:center;color:#e6ebf0;font-size:13px}
-.cust-list{display:grid;gap:6px;max-height:260px;overflow:auto}
+.cust-list{display:grid;gap:6px;max-height:540px;overflow:auto}
 .cust{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 9px;border:1px solid var(--line);border-radius:6px}
 .code{font:500 12px var(--mono);color:var(--accent)}
 .muted{color:var(--muted)}
@@ -307,3 +307,8 @@ tr.ro:hover td{background:var(--sunk)}
 .imp-more summary,#c-add summary{cursor:pointer}
 .imp-more summary{font-size:13px;color:var(--muted)}
 @media (max-width:640px){.apptabs button{padding:6px 10px;font-size:15px}.apptabs .tab-tools{margin-left:0}}
+
+details.fold > summary{cursor:pointer;font-weight:700;font-size:14px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--sunk);list-style:none}
+details.fold > summary::-webkit-details-marker{display:none}
+details.fold > summary::before{content:"▸ ";color:var(--muted)}
+details.fold[open] > summary::before{content:"▾ "}
