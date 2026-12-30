@@ -1,5 +1,5 @@
 // Staff app: consignors, listings, batches, imports and bulk edits, all synced live through Firestore.
-import { db, logout } from "./firebase.js?v=20261230172003";
+import { db, logout } from "./firebase.js?v=20261230173400";
 import {
   collection, doc, onSnapshot, getDoc, getDocs, query, where, orderBy, limit,
   writeBatch, runTransaction, setDoc, updateDoc, deleteDoc, serverTimestamp
@@ -9,11 +9,11 @@ import {
   fmtDay, today, thumbsHtml, shrink, createLightbox, mountDashboard, PAYM, payLine, owedFor,
   isLot, lotLine, cardDetailHtml, createModal, loadFullPhoto, cardPayout,
   isDropoff, ITEM_STAT, dropoffSummary, itemShare, itemPct, shareText, cardSplit, splitLine, splitOf, askMinText,
-  statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver
-} from "./ui.js?v=20261230172003";
-import { setupGate, gateMarkup } from "./gate.js?v=20261230172003";
-import { emailSend, contact } from "./firebase-config.js?v=20261230172003";
-import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230172003";
+  statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver, soldCompsUrl
+} from "./ui.js?v=20261230173400";
+import { setupGate, gateMarkup } from "./gate.js?v=20261230173400";
+import { emailSend, contact } from "./firebase-config.js?v=20261230173400";
+import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230173400";
 
 /* ---------- state ---------- */
 // Cards still in play (being curated, live, sold-unpaid, unsold) stay synced live. Paid-out and returned
@@ -567,7 +567,7 @@ $("#addForm").addEventListener("submit", async e => {
     await setDoc(doc(col("listings")), {
       sku, cust, custEmail: emailOf(cust), batch: $("#a-batch").value || "", plat, url, item: d ? d.item : "", title, grade, cert,
       format: $("#a-format").value, price: isNaN(p) ? null : p, ends: endsFor(period, { plat }), ...(period ? { period } : {}),
-      status: url || plat === "store" ? "live" : "curating", soldDate: "", added: now(), addedBy: me, updatedAt: serverTimestamp()
+      status: url || plat === "store" ? "live" : "curating", ...(url || plat === "store" ? { liveAt: now() } : {}), soldDate: "", added: now(), addedBy: me, updatedAt: serverTimestamp()
     });
     ["#a-url", "#a-title", "#a-grade", "#a-cert", "#a-price"].forEach(s => { $(s).value = ""; });
     delete $("#a-sku").dataset.manual;
@@ -888,6 +888,7 @@ detail.body.addEventListener("submit", async e => {
   if ($("#d-cust") && $("#d-cust").value && $("#d-cust").value !== l.cust) { patch.cust = $("#d-cust").value; patch.custEmail = emailOf(patch.cust); }
   if ($("#d-format") && $("#d-format").value !== (l.format === "bin" ? "bin" : "auction")) patch.format = $("#d-format").value;
   if ($("#d-status") && $("#d-status").value !== l.status) patch.status = $("#d-status").value;
+  if (patch.status === "live" && l.status !== "live") patch.liveAt = now();
   const sd = $("#d-sold")?.value || "", st = patch.status || l.status;
   if (sd && sd !== String(l.soldDate || "").slice(0, 10)) patch.soldDate = sd;
   else if (["sold", "pending", "paid"].includes(st) && !l.soldDate && !sd) patch.soldDate = now();
@@ -2087,7 +2088,7 @@ function planFan() {
       if (t.url === url && !fresh) return { act: "skip", why: `Already linked (SKU ${t.sku})`, label };
       const bin = /\/buy-now\//i.test(url);
       const patch = { url, item: d.item, plat: d.plat, ...(period ? { period } : {}), ...(ends ? { ends } : {}), ...(bin ? { format: "bin", period: t.period && !isAuctionNo(t.period) ? t.period : "BIN", ends: "" } : {}), ...(bin && pr > 0 ? { price: pr } : {}) };
-      if (t.status === "curating") patch.status = "live";
+      if (t.status === "curating") { patch.status = "live"; patch.liveAt = now(); }
       if (saleChange && soldNow) Object.assign(patch, { status: "sold", price: pr, soldDate: soldD || today() });
       else if (saleChange && unsoldNow) patch.status = "unsold";
       if (!digits(t.cert) && cert) patch.cert = cert;
@@ -2562,6 +2563,7 @@ $("#i-go").addEventListener("click", async () => {
    (status, hammer / Buy It Now price, sold date, auction #, end date) and posts the results here. This page then
    applies them like a "Fanatics export + links" import (undo-able from Recent imports) and lines up customer emails
    in "Emails to send" for one Send all. Nothing is emailed without that click. */
+const FAN_LISTED_START = "2026-12-31"; // "live on Fanatics" emails only for cards that go live from this day on
 const SYNC_START = "2026-12-28"; // sold notices and auto-receipts only for sales and drop-offs from this day on
 const FAN_ORIGIN = /^https:\/\/(www\.)?fanaticscollect\.com$/;
 const SYNC_HEAD = ["Card", "Grade", "Cert #", "Link", "Auction #", "Lot", "Auction ends", "Price", "Status", "Sold date"];
@@ -2620,13 +2622,13 @@ async function runSync(rows) {
     if (twins.length === 1) { newCards.push({ c, link: twins[0], data: null, url, cert: String(r[2] || "").trim(), st, pr, period, bin, r }); return; }
     if (twins.length > 1) return; // more than one possible card: leave it for staff to sort out
     newCards.push({ c, data: { cust: c.id, custEmail: emailOf(c.id), batch: "", plat: "fan", url, item: detect(url)?.item || "", title, grade: normGrade(String(r[1] || "")), cert: String(r[2] || "").trim(),
-      format: bin ? "bin" : "auction", price: isNaN(pr) ? null : pr, period: bin ? "BIN" : period, ends: bin ? "" : String(r[6] || "").slice(0, 10), status, soldDate: status === "sold" ? String(r[9] || "").slice(0, 10) || today() : "" } });
+      format: bin ? "bin" : "auction", price: isNaN(pr) ? null : pr, period: bin ? "BIN" : period, ends: bin ? "" : String(r[6] || "").slice(0, 10), status, ...(status === "live" ? { liveAt: now() } : {}), soldDate: status === "sold" ? String(r[9] || "").slice(0, 10) || today() : "" } });
   });
   const created = [];
   for (const nc of newCards) {
     if (nc.link) {
       const t = nc.link, status = /^sold/i.test(nc.st) ? "sold" : /^unsold/i.test(nc.st) ? "unsold" : "live";
-      const patch = { url: nc.url, item: detect(nc.url)?.item || "", status, format: nc.bin ? "bin" : "auction", ...(nc.bin ? { period: "BIN", ends: "" } : nc.period ? { period: nc.period, ends: String(nc.r[6] || "").slice(0, 10) } : {}),
+      const patch = { url: nc.url, item: detect(nc.url)?.item || "", status, ...(status === "live" && t.status !== "live" ? { liveAt: now() } : {}), format: nc.bin ? "bin" : "auction", ...(nc.bin ? { period: "BIN", ends: "" } : nc.period ? { period: nc.period, ends: String(nc.r[6] || "").slice(0, 10) } : {}),
         ...(isNaN(nc.pr) ? {} : { price: nc.pr }), ...(status === "sold" ? { soldDate: String(nc.r[9] || "").slice(0, 10) || today() } : {}), ...(!digitsOf(t.cert) && nc.cert ? { cert: nc.cert } : {}) };
       try { before.push({ id: t.id, before: Object.fromEntries(Object.keys(patch).map(k => [k, t[k] ?? null])) }); await commit([upd(t.id, patch)]); ups.push({ act: "update", target: t, patch }); } catch (e) { console.error(e); }
       continue;
@@ -2701,6 +2703,15 @@ function outboxItems() {
     if (fresh.length) out.push({ key: "ask:" + cid, kind: "Price request", c, what: `asking price for ${plural(ls.length)}`, m: priceRequestEmail(c, ls), onSent: () => commit(ls.map(l => upd(l.id, l.askReqAt ? { askRemAt: now() } : { askReqAt: now() }))) });
     else if (dueRem) out.push({ key: "rem:" + cid, kind: "Price reminder", c, what: `reminder for ${plural(ls.length)}`, m: priceRequestEmail(c, ls), onSent: () => commit(ls.map(l => upd(l.id, { askRemAt: now() }))) });
   });
+  // Fanatics cards that went live since these notices started (auction and Buy It Now), one email per customer
+  const fanLive = S.active.filter(l => l.plat === "fan" && !isDropoff(l) && l.status === "live" && l.url && !l.listedNoticeAt && String(l.liveAt || "").slice(0, 10) >= FAN_LISTED_START);
+  byCust(fanLive).forEach((ls, cid) => { const c = custById(cid); if (!mailable(c)) return; ls.sort((a, b) => (a.sku || "").localeCompare(b.sku || ""));
+    out.push({ key: "fanlisted:" + cid, kind: "Cards listed", c, what: `${plural(ls.length)} live on Fanatics`, m: fanListedEmail(c, ls), onSent: () => commit(ls.map(l => upd(l.id, { listedNoticeAt: now() }))) }); });
+  // Fanatics Buy It Now still unsold after 30 days (then again every 30 days)
+  const stale = S.active.filter(l => l.plat === "fan" && !isDropoff(l) && l.status === "live" && l.format === "bin" && l.url && l.price > 0
+    && daysSince(l.liveAt || l.listedNoticeAt || l.added) >= BIN_STALE_DAYS && (!l.staleRemAt || daysSince(l.staleRemAt) >= BIN_STALE_DAYS));
+  byCust(stale).forEach((ls, cid) => { const c = custById(cid); if (!mailable(c)) return; ls.sort((a, b) => (a.sku || "").localeCompare(b.sku || ""));
+    out.push({ key: "stale:" + cid, kind: "Lower price?", c, what: `${plural(ls.length)} unsold Buy It Now`, m: binStaleEmail(c, ls), onSent: () => commit(ls.map(l => upd(l.id, { staleRemAt: now() }))) }); });
   // PC drop-offs whose cards now have eBay links
   listedItems().filter(x => x.ready).forEach(({ l, c, fresh }) => out.push({ key: "listed:" + l.id, kind: "Cards listed", c, what: `${plural(fresh.length)} on eBay · SKU ${l.sku}`, m: listedEmail(c, l, fresh),
     onSent: () => { const ids = new Set(fresh.map(x => x.pcsId)); return commit([upd(l.id, { items: (l.items || []).map(x => ids.has(x.pcsId) ? { ...x, listedNoticeAt: now() } : x) })]); } }));
@@ -3100,6 +3111,39 @@ function listedEmail(c, l, cards) {
     ...cards.map(x => `- ${x.title}: ${x.url}`), "", ...(l.expected && all < l.expected ? [`${all} of the ${l.expected} cards you dropped off are listed so far. We’ll email you when the rest are up.`, ""] : []),
     `See all your cards anytime at ${SITE}`, ...textNotes("Please note:", notes), "", "Thanks,", "Wheelhouse"].join("\n");
   return { subject: `${n === 1 ? "Your card is" : `${n} of your cards are`} listed on eBay`, html, body };
+}
+// Fanatics: "your cards are listed" (auction: link, Auction #, end date; Buy It Now: link and asking price).
+function fanListedEmail(c, ls) {
+  const first = (c.name || "").split(/\s+/)[0] || "there", n = ls.length;
+  const auc = ls.filter(l => l.format !== "bin"), bin = ls.filter(l => l.format === "bin");
+  const line = l => l.format === "bin" ? `Buy It Now · ${money(l.price)}` : `${l.period ? `Auction ${esc(l.period)}` : "Weekly auction"}${l.ends ? ` · ends ${esc(fmtDay(String(l.ends).slice(0, 10)))}` : ""}`;
+  const table = list => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:500px;margin:0 auto 14px;text-align:left;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#2b2f36">${list.map(l => `<tr><td style="border-bottom:1px solid #eceef0;padding:7px 0"><a href="${esc(l.url)}" style="color:#111111">${esc(l.title)}</a><div style="font-size:12px;color:#5b616b">SKU ${esc(l.sku)} · ${line(l)}</div></td></tr>`).join("")}</table>`;
+  const notes = rateNotes(c, ["fan"], { only: auc.length ? null : "bin" });
+  const html = note => layout({ greet: `Hi ${first}!`, head: `${n === 1 ? "One of your cards is" : `${n} of your cards are`} now live on Fanatics Collect.`, note,
+    body: `<p style="margin:0 0 12px">Click any card to see it on Fanatics Collect.</p>`
+      + (auc.length && bin.length ? `<p style="margin:0 0 6px"><b>In the weekly auction</b></p>${table(auc)}<p style="margin:0 0 6px"><b>Buy It Now</b></p>${table(bin)}` : table(ls))
+      + btn("See all your cards", SITE) + small("wheelhousecards.github.io/consignment"),
+    notes, foot: [questions()] });
+  const text = l => `- SKU ${l.sku} · ${l.title} (${l.format === "bin" ? `Buy It Now, ${money(l.price)}` : `${l.period ? `Auction ${l.period}` : "weekly auction"}${l.ends ? `, ends ${fmtDay(String(l.ends).slice(0, 10))}` : ""}`}): ${l.url}`;
+  const body = [`Hi ${first},`, "", `${n === 1 ? "One of your cards is" : `${n} of your cards are`} now live on Fanatics Collect:`, "", ...ls.map(text), "",
+    `See all your cards anytime at ${SITE}`, ...textNotes("Please note:", notes), "", "Thanks,", "Wheelhouse"].join("\n");
+  return { subject: `${n === 1 ? "Your card is" : `${n} of your cards are`} live on Fanatics Collect`, html, body };
+}
+// Fanatics Buy It Now that hasn't sold after 30 days: ask whether they'd like to lower the price.
+const BIN_STALE_DAYS = 30;
+function binStaleEmail(c, ls) {
+  const first = (c.name || "").split(/\s+/)[0] || "there", n = ls.length;
+  const days = l => Math.floor(daysSince(l.liveAt || l.listedNoticeAt || l.added));
+  const html = note => layout({ greet: `Hi ${first}!`, head: `${n === 1 ? "Your Buy It Now card hasn’t" : `${n} of your Buy It Now cards haven’t`} sold yet.`, note,
+    body: `<p style="margin:0 0 12px">${n === 1 ? "It has" : "They have"} been listed on Fanatics Collect for a while. Would you like to lower ${n === 1 ? "the price" : "any of the prices"}? Each card links to what it has recently sold for on eBay.</p>`
+      + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:500px;margin:0 auto 14px;text-align:left;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#2b2f36">${ls.map(l => `<tr><td style="border-bottom:1px solid #eceef0;padding:7px 0"><a href="${esc(l.url)}" style="color:#111111">${esc(l.title)}</a><div style="font-size:12px;color:#5b616b">SKU ${esc(l.sku)} · asking ${money(l.price)} · listed ${days(l)} days · <a href="${esc(soldCompsUrl(l))}" style="color:#5b616b">recent eBay sales</a></div></td></tr>`).join("")}</table>`
+      + `<p style="margin:0 0 12px">Just reply to this email with any new prices. If you’re happy with ${n === 1 ? "the price" : "them"}, there’s nothing to do.</p>`
+      + btn("See all your cards", SITE) + small("wheelhousecards.github.io/consignment"),
+    notes: [], foot: [questions()] });
+  const body = [`Hi ${first},`, "", `${n === 1 ? "Your Buy It Now card hasn’t" : `${n} of your Buy It Now cards haven’t`} sold yet on Fanatics Collect:`, "",
+    ...ls.map(l => `- SKU ${l.sku} · ${l.title}: asking ${money(l.price)}, listed ${days(l)} days. ${l.url}`), "",
+    "Would you like to lower any of the prices? Just reply with any new prices. If you’re happy with them, there’s nothing to do.", "", `See all your cards anytime at ${SITE}`, "", "Thanks,", "Wheelhouse"].join("\n");
+  return { subject: `${n === 1 ? "Your Buy It Now card" : `${n} of your Buy It Now cards`}: lower the price?`, html, body };
 }
 function listedItems() {
   const out = [];
