@@ -1,7 +1,7 @@
 // Branded HTML emails (the Wheelhouse layout: logo, dashed rules, big centered greeting, "Please note" payout terms).
 // Every email also keeps a plain-text version: it's what "Open in email app" uses, and what EmailJS sends
 // until the template body is switched to {{{html}}}.
-import { esc, money, splitOf, PLAT } from "./ui.js?v=20261229114054";
+import { esc, money, splitOf, PLAT } from "./ui.js?v=20261230125636";
 
 export const SITE = "https://wheelhousecards.github.io/consignment";
 export const STAFF_SITE = "https://wheelhousecards.github.io/consignment/staff";

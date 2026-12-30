@@ -9,9 +9,9 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='7' y='3' width='18' height='26' rx='3' fill='%23D79431'/%3E%3Crect x='10' y='6' width='12' height='5' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="assets/app.css?v=20261230173149">
+<link rel="stylesheet" href="assets/app.css?v=20261230125636">
 </head>
-<body>
+<body data-layout="tabs">
 <header><div class="wrap">
   <div class="brand"><img src="https://wheelhousecards.com/wp-content/uploads/2023/11/unnamed-3-removebg-preview.png" alt="Wheelhouse"><span class="tag">Consignment Staff</span></div>
   <div class="hdr-actions">
@@ -39,16 +39,50 @@
 
   <!-- STAFF -->
   <section id="staff" hidden style="display:grid;gap:20px">
-    <div class="panel" id="sync">
-      <div class="row" style="justify-content:space-between"><h2>Daily sync</h2><span class="muted" style="font-size:12px" id="sync-last"></span></div>
-      <p class="muted" style="margin:0;font-size:13px">Once a day, open fanaticscollect.com (signed in, ideally on Wheelhouse’s live listings) and click the <b>Daily sync</b> bookmark. It checks every live Fanatics card on the site, marks sales (with the hammer or Buy It Now price) and unsold auctions, links new listings, fills in auction end dates, archives cards paid out over a month ago, and lines up customer emails below for one click. <b>PC sync</b> does the same for PC Sportscards: click it on their Consignment page (app.pcsportscards.com/consignment, on the Wheelhouse account) and it imports the export for you.</p>
+    <nav class="apptabs" id="apptabs" aria-label="Staff sections">
+      <button type="button" data-tab="today" aria-pressed="true">Today <span class="tab-n" id="tab-today-n" hidden></span></button>
+      <button type="button" data-tab="intake" aria-pressed="false">Intake</button>
+      <button type="button" data-tab="cards" aria-pressed="false">Cards</button>
+      <button type="button" data-tab="consignors" aria-pressed="false">Consignors</button>
+      <button type="button" data-tab="payouts" aria-pressed="false">Payouts</button>
+      <button type="button" data-tab="tools" aria-pressed="false" class="tab-tools">Tools</button>
+    </nav>
+    <div data-pane="today" class="pane">
+    <div class="panel" id="today">
+      <div class="row" style="justify-content:space-between"><h2>Today</h2><span class="muted" style="font-size:12px" id="t-date"></span></div>
+      <div class="t-stats" id="t-stats"></div>
+      <div class="t-sync" id="sync">
+        <div><b>Daily sync</b> <span class="muted" style="font-size:12px" id="sync-last"></span><div class="muted" style="font-size:12px">On fanaticscollect.com, click your Daily sync bookmark. It updates sales and listings and lines up customer emails.</div></div>
       <div class="grabbox"><a class="bookmarklet" id="sync-bm" href="#" title="Drag me to your bookmarks bar" draggable="true">⟳ Daily sync</a> <button class="linkbtn" type="button" id="sync-bm-copy">Copy</button> <span class="detect" id="sync-bm-msg" role="status"></span></div>
       <div class="grabbox"><a class="bookmarklet" id="pcsync-bm" href="#" title="Drag me to your bookmarks bar" draggable="true" style="background:#0064D2">⟳ PC sync</a> <button class="linkbtn" type="button" id="pcsync-bm-copy">Copy</button> <span class="muted" id="pcsync-last"></span> <span class="detect" id="pcsync-bm-msg" role="status"></span></div>
-      <div class="row"><button class="btn" type="button" id="ob-open">Emails to send <span id="ob-n"></span></button></div>
+        <div class="row"><button class="btn" type="button" id="ob-open">Emails to send <span id="ob-n"></span></button></div>
+      </div>
+      <div id="ask-alert" class="notice ask" role="status" hidden></div>
+      <div style="display:grid;gap:8px"><h3>To do</h3><div class="todo" id="todo"></div></div>
     </div>
-    <div class="staff-top">
-      <div class="panel">
-        <h2>Add a listing</h2>
+    </div>
+    <div data-pane="intake" class="pane" hidden>
+    <div class="panel" id="batches">
+      <div class="row" style="justify-content:space-between"><h2>Log a drop-off</h2><span class="muted num" id="b-count"></span></div>
+      <div class="muted" style="font-size:12px;margin-top:-6px">Customer, how many cards, and a photo of what they brought in. The receipt email goes to <b>Emails to send</b> on the Today tab. PC Sportscards drop-offs that need their own SKU before the cards show up: use “Log a drop-off before its cards show up” under PC Sportscards below.</div>
+      <form id="bForm" class="form" autocomplete="off">
+        <div class="f"><label for="b-cust">Customer</label><select id="b-cust" required></select></div>
+        <div class="f"><label for="b-plat">Shipped to</label><select id="b-plat"><option value="fan">Fanatics Collect</option><option value="pcs">PC Sportscards</option></select></div>
+        <div class="f"><label for="b-cards">Total cards</label><input id="b-cards" type="number" min="0" step="1" placeholder="0"></div>
+        <div class="f"><label for="b-recv">Date received</label><input id="b-recv" type="date" required></div>
+        <div class="f"><label for="b-ship">Date shipped</label><input id="b-ship" type="date"></div>
+        <div class="f"><label for="b-photos">Photos of cards sent</label><input id="b-photos" type="file" accept="image/*" multiple></div>
+        <div class="f w6"><label for="b-notes">Staff notes (customers don’t see these)</label><input id="b-notes" placeholder="Tracking #, box count, anything else"></div>
+        <div class="f w6"><div class="thumbs" id="b-pending"></div></div>
+        <div class="f w6"><div class="row"><button class="btn" type="submit" id="b-save">Log drop-off</button><button class="btn ghost" type="button" id="b-cancel" hidden>Cancel</button><span class="detect" id="b-msg"></span></div></div>
+      </form>
+      <details id="b-listwrap" class="fold"><summary>Show all drop-offs <span class="muted" id="b-fold-n"></span></summary><div style="display:grid;gap:10px;margin-top:10px">
+      <div class="filters"><select id="bf-cust" aria-label="Filter batches by customer"></select><select id="bf-sort" aria-label="Sort batches"><option value="cust">Group by customer</option><option value="ship">Newest shipped first</option><option value="recv">Newest received first</option></select></div>
+      <div class="tbl-wrap"><table class="btbl"><thead><tr><th>Batch</th><th>Customer</th><th>Shipped to</th><th>Received</th><th>Shipped</th><th>Cards</th><th>Photos</th><th></th></tr></thead><tbody id="b-body"></tbody></table></div>
+      </div></details>
+    </div>
+    <div class="panel" id="addlisting">
+        <h2>Add cards one at a time</h2>
         <form id="addForm" class="form" autocomplete="off">
           <div class="f w4"><label for="a-url">Listing link (leave blank until it’s curated)</label>
             <input id="a-url" placeholder="https://www.fanaticscollect.com/… or https://www.ebay.com/itm/…"></div>
@@ -68,86 +102,17 @@
           <div class="f w4" style="align-self:end"><button class="btn" type="submit" id="a-save">Add listing</button></div>
         </form>
       </div>
-
-      <div class="panel">
-        <h2>Consignors</h2>
-        <input id="c-q" placeholder="Search consignors" aria-label="Search consignors">
-        <div class="cust-list" id="custList"></div>
-        <form id="custForm" class="form" autocomplete="off">
-          <div class="f w4"><label for="c-name">Name</label><input id="c-name" required></div>
-          <div class="f w3"><label for="c-email">Email (their login)</label><input id="c-email" type="email" placeholder="name@email.com" required></div>
-          <div class="f w3"><label for="c-phone">Phone</label><input id="c-phone" type="tel" inputmode="tel" placeholder="(215) 555-0100"></div>
-          <div class="f"><label for="c-pay">Paid by</label><select id="c-pay"><option value="">Not set</option><option value="venmo">Venmo</option><option value="paypal">PayPal</option><option value="check">Check</option><option value="other">Other</option></select></div>
-          <div class="f w4"><label for="c-payto" id="c-payto-l">Payout details</label><input id="c-payto" placeholder="Venmo handle, PayPal email, or other details"></div>
-          <div class="f w4"><label for="c-mail">Mailing address (for checks)</label><input id="c-mail" placeholder="123 Main St, Wayne, PA 19087"></div>
-          <div class="f"><label for="c-payable">Carried-over payable ($)</label><input id="c-payable" type="number" step="0.01" min="0" value="0"></div>
-          <div class="f"><label for="c-pcs">PC Sportscards % <span class="muted">(staff only)</span></label><input id="c-pcs" type="number" step="0.5" min="0" max="100" placeholder="80 (standard)"></div>
-          <div class="f"><label for="c-fanpct">Fanatics % <span class="muted">(staff only)</span></label><input id="c-fanpct" type="number" step="0.5" min="0" max="100" placeholder="90 up to $200, 100 over"></div>
-          <div class="f"><label for="c-pcsbasis">PC % is of <span class="muted">(staff only)</span></label><select id="c-pcsbasis"><option value="">The sale price (standard)</option><option value="net">PC’s payout after fees</option></select></div>
-          <div class="f w6"><div class="row"><button class="btn" type="submit" id="c-save">Add consignor</button><button class="btn ghost" type="button" id="c-cancel" hidden>Cancel</button><span class="detect" id="c-msg"></span></div></div>
-        </form>
-      </div>
-    </div>
-
-    <div class="panel" id="payouts">
-      <div class="row" style="justify-content:space-between"><h2>Payouts</h2><span class="muted num" id="p-total"></span></div>
-      <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
-        <div class="f" style="flex:0 0 200px"><label for="p-month">Pay sales through the end of</label><input id="p-month" type="month"></div>
-        <div class="muted" style="font-size:12px;flex:1 1 320px">Payouts go out around the 5th for everything that sold the month before, at the first sale price, even if the buyer hasn’t paid yet. Anything that sold after the month you pick waits for next month. Open a statement to untick a card or drop-off and hold it for next month. “Email” sends the customer their statement; “Mark paid” logs the payout and stamps every card with the payout month.</div>
-      </div>
-      <div class="tbl-wrap"><table class="btbl"><thead><tr><th>Consignor</th><th>Owed</th><th>Cards</th><th>Pays to</th><th>Last emailed</th><th></th></tr></thead><tbody id="p-body"></tbody></table></div>
-      <div class="detect" id="p-msg" role="status"></div>
-    </div>
-
-    <div class="panel" id="payhist">
-      <div class="row" style="justify-content:space-between"><h2>Payout history</h2><span class="muted num" id="ph-total"></span></div>
-      <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
-        <div class="f" style="flex:0 0 200px"><label for="ph-month">Payout month</label><select id="ph-month"></select></div>
-        <button class="btn ghost sm" type="button" id="ph-export">Download as Excel</button>
-      </div>
-      <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin-top:6px;padding-top:10px;border-top:1px solid var(--line,#e5e7eb)">
-        <div class="f" style="flex:0 0 200px"><label for="ar-date">Archive paid-out cards sold through</label><input id="ar-date" type="date"></div>
-        <button class="btn ghost sm" type="button" id="ar-go">Archive</button>
-        <span class="muted" style="font-size:12px;flex:1 1 260px">Hides old paid-out cards from the card list and customers’ pages. They stay in the database and can be brought back from the Archived tab.</span>
-      </div>
-      <div class="detect" id="ar-msg" role="status"></div>
-      <div class="tbl-wrap"><table class="btbl"><thead><tr><th>Paid</th><th>Payout month</th><th>Consignor</th><th>Cards</th><th>Amount</th><th>Method</th><th>By</th><th></th></tr></thead><tbody id="ph-body"></tbody></table></div>
-    </div>
-
-    <div class="panel" id="fanauc">
-      <div class="row" style="justify-content:space-between"><h2>Fanatics auction end dates</h2><span class="muted num" id="fa-count"></span></div>
-      <div class="muted" style="font-size:12px">Every weekly Auction # (like WA180 or 180) on a live or curating Fanatics card shows here. Vault and BIN cards don’t need a date and are left out. Enter when that auction ends, once, and every card in it shows “Live in auction · ends …” on the customer’s page. Cards you give that Auction # later pick up the date too.</div>
-      <div class="tbl-wrap"><table class="btbl"><thead><tr><th>Auction #</th><th>Cards</th><th>Ends</th><th></th></tr></thead><tbody id="fa-body"></tbody></table></div>
-      <div class="detect" id="fa-msg" role="status"></div>
-    </div>
-
-    <div class="panel" id="batches">
-      <div class="row" style="justify-content:space-between"><h2>Batches</h2><span class="muted num" id="b-count"></span></div>
-      <form id="bForm" class="form" autocomplete="off">
-        <div class="f"><label for="b-cust">Customer</label><select id="b-cust" required></select></div>
-        <div class="f"><label for="b-plat">Shipped to</label><select id="b-plat"><option value="fan">Fanatics Collect</option><option value="pcs">PC Sportscards</option></select></div>
-        <div class="f"><label for="b-cards">Total cards</label><input id="b-cards" type="number" min="0" step="1" placeholder="0"></div>
-        <div class="f"><label for="b-recv">Date received</label><input id="b-recv" type="date" required></div>
-        <div class="f"><label for="b-ship">Date shipped</label><input id="b-ship" type="date"></div>
-        <div class="f"><label for="b-photos">Photos of cards sent</label><input id="b-photos" type="file" accept="image/*" multiple></div>
-        <div class="f w6"><label for="b-notes">Staff notes (customers don’t see these)</label><input id="b-notes" placeholder="Tracking #, box count, anything else"></div>
-        <div class="f w6"><div class="thumbs" id="b-pending"></div></div>
-        <div class="f w6"><div class="row"><button class="btn" type="submit" id="b-save">Log batch</button><button class="btn ghost" type="button" id="b-cancel" hidden>Cancel</button><span class="detect" id="b-msg"></span></div></div>
-      </form>
-      <details id="b-listwrap" class="fold"><summary>Show all drop-offs <span class="muted" id="b-fold-n"></span></summary><div style="display:grid;gap:10px;margin-top:10px">
-      <div class="filters"><select id="bf-cust" aria-label="Filter batches by customer"></select><select id="bf-sort" aria-label="Sort batches"><option value="cust">Group by customer</option><option value="ship">Newest shipped first</option><option value="recv">Newest received first</option></select></div>
-      <div class="tbl-wrap"><table class="btbl"><thead><tr><th>Batch</th><th>Customer</th><th>Shipped to</th><th>Received</th><th>Shipped</th><th>Cards</th><th>Photos</th><th></th></tr></thead><tbody id="b-body"></tbody></table></div>
-      </div></details>
-    </div>
-
     <div class="panel" id="imp">
-      <div class="row" style="justify-content:space-between"><h2>Import a spreadsheet</h2><span class="muted" style="font-size:12px">CSV or Excel (.xlsx)</span></div>
+      <div class="row" style="justify-content:space-between"><h2>Upload a spreadsheet</h2><span class="muted" style="font-size:12px">CSV or Excel (.xlsx)</span></div>
       <div class="imp-types" role="radiogroup" aria-label="Spreadsheet type">
         <label class="itype"><input type="radio" name="itype" value="full" id="it-full" checked><span><b>Wheelhouse sheet</b><small>Consignor, link, card, grade and cert are already filled in. Cards go straight to each consignor.</small></span></label>
         <label class="itype"><input type="radio" name="itype" value="pcs" id="it-pcs"><span><b>PC Sportscards export</b><small>“My Consignments” export. Only the newest rows are read. Cards you already have are updated, and new cards come in for you to assign.</small></span></label>
+      </div>
+      <details class="imp-more"><summary>Backup: manual Fanatics import</summary><div style="display:grid;gap:8px;margin-top:8px"><div class="muted" style="font-size:12px">Daily sync does this now. Use these only if Daily sync stops working.</div><div class="imp-types">
         <label class="itype"><input type="radio" name="itype" value="fan" id="it-fan"><span><b>Fanatics export + links</b><small>Fanatics’ collection export with a Link column you add. Each row is matched to the card you already entered (by cert, then title) and goes live.</small></span></label>
       </div>
       <div class="grabbox"><a class="bookmarklet" id="fan-grab" href="#" title="Drag me to your bookmarks bar" draggable="true">⇱ Grab Fanatics links</a> <button class="linkbtn" type="button" id="fan-grab-copy">Copy</button> <span class="detect" id="fan-grab-msg" role="status"></span></div>
+      </div></details>
       <div class="muted" style="font-size:12px">Entering cards yourself? <a href="assets/wheelhouse-card-template.xlsx" download>Download the Wheelhouse card sheet</a>, fill in one row per card, and import it as “Wheelhouse sheet”.</div>
       <label class="drop" id="drop"><input type="file" id="i-file" accept=".csv,.tsv,.txt,.xlsx,.xls"><span id="drop-t"><b>Choose a file</b> or drop it here</span></label>
       <div id="i-map" hidden style="display:grid;gap:12px">
@@ -169,7 +134,116 @@
       <div class="detect" id="i-msg" role="status"></div>
       <div id="imp-log" hidden><details class="fold"><summary>Recent imports <span class="muted" id="imp-fold-n"></span></summary><div class="staff-mgr" id="imp-rows" style="margin-top:8px"></div></details></div>
     </div>
+    </div>
+    <div data-pane="cards" class="pane" hidden>
+    <div class="panel" id="ledger">
+      <div class="row" style="justify-content:space-between"><h2 id="ledger-h">All consigned cards</h2><span class="muted num" id="count"></span></div>
+      <div class="tabs section-tabs" id="sections" role="group" aria-label="Customer cards or Wheelhouse inventory">
+        <button type="button" data-s="all" aria-pressed="true">All cards</button>
+        <button type="button" data-s="cust" aria-pressed="false">Customer consignments</button>
+        <button type="button" data-s="house" aria-pressed="false">Wheelhouse inventory</button>
+      </div>
+      <div class="tabs" id="views" role="group" aria-label="Which cards to list">
+        <button type="button" data-v="play" aria-pressed="true">In play</button>
+        <button type="button" data-v="paid" aria-pressed="false">Paid out</button>
+        <button type="button" data-v="batch" aria-pressed="false">By batch</button>
+        <button type="button" data-v="all" aria-pressed="false">Everything</button>
+        <button type="button" data-v="archived" aria-pressed="false">Archived</button>
+        <button type="button" data-v="removed" aria-pressed="false">Removed</button>
+      </div>
+      <div class="alert" id="needs" hidden></div>
+      <div class="bulkbar" id="bulkbar" hidden>
+        <b id="bb-n"></b>
+        <span class="grp"><select id="bb-cust" aria-label="Consignor to assign"></select><button class="btn sm" type="button" id="bb-cust-go">Assign</button></span>
+        <span class="grp"><select id="bb-st" aria-label="Status to set"><option value="curating">Being curated</option><option value="awaitprice">Awaiting price</option><option value="live">Live</option><option value="pending">Pending sale</option><option value="sold">Sold</option><option value="unsold">Unsold</option><option value="paid">Paid out</option><option value="returned">Returned to owner</option></select><button class="btn ghost sm" type="button" id="bb-st-go">Set status</button></span>
+        <details class="bb-more"><summary>More</summary><div class="bb-more-in">
+        <span class="grp"><select id="bb-fmt" aria-label="Format to set"><option value="auction">Auction</option><option value="bin">Buy It Now</option></select><button class="btn ghost sm" type="button" id="bb-fmt-go">Set format</button></span>
+        <span class="grp"><input id="bb-auc" placeholder="Auction #" maxlength="40" spellcheck="false" style="width:110px" aria-label="Auction # to set"><button class="btn ghost sm" type="button" id="bb-auc-go">Set auction #</button></span>
+        <span class="grp"><select id="bb-batch" aria-label="Batch to add to"></select><button class="btn ghost sm" type="button" id="bb-batch-go">Add to batch</button></span>
+        <button class="btn ghost sm" type="button" id="bb-export" title="Download these cards as a spreadsheet with a Link column to fill in, then upload it under Import → Fanatics export + links">Export for links</button>
+        </div></details>
+        <button class="btn ghost sm" type="button" id="bb-del">Remove</button>
+        <button class="btn sm" type="button" id="bb-restore" hidden>Restore</button>
+        <button class="btn ghost sm" type="button" id="bb-arch" hidden title="Hide these paid-out cards from the card list and the customer’s page. You can bring them back from the Archived tab.">Archive</button>
+        <button class="btn sm" type="button" id="bb-unarch" hidden>Unarchive</button>
+        <button class="btn ghost sm" type="button" id="bb-purge" hidden>Delete for good</button>
+        <button class="btn ghost sm" type="button" id="bb-clear">Clear selection</button>
+      </div>
+      <div class="detect" id="ledger-msg" role="status"></div>
+      <div class="filters">
+        <input id="f-q" placeholder="Search SKU, cert #, card or item #" aria-label="Search cards">
+        <select id="f-cust" aria-label="Filter by consignor"></select>
+        <select id="f-plat" aria-label="Filter by platform"><option value="">All auction houses</option><option value="fan">Fanatics Collect</option><option value="pcs">PC Sportscards (eBay)</option><option value="store">In store</option><option value="goldin">Goldin</option><option value="other">Other</option></select>
+        <select id="f-st" aria-label="Filter by status"><option value="">All statuses</option><option value="curating">Being curated</option><option value="awaitprice">Awaiting price</option><option value="live">Live</option><option value="pending">Pending sale</option><option value="sold">Sold</option><option value="unsold">Unsold</option><option value="paid">Paid out</option><option value="returned">Returned to owner</option></select>
+        <select id="f-batch" aria-label="Filter by batch"></select>
+        <select id="f-added" aria-label="Filter by when added"><option value="">Added any time</option><option value="1h">Added in the last hour</option><option value="today">Added today</option><option value="7d">Added this week</option></select>
+        <button class="btn ghost sm" type="button" id="f-clear" hidden>Clear filters · show all cards</button>
+      </div>
 
+      <div class="tbl-wrap"><table>
+        <thead><tr><th><input type="checkbox" id="selAll" aria-label="Select all cards shown"></th><th>SKU</th><th>Consignor</th><th>Platform</th><th>Card</th><th>Grade</th><th>Format</th><th id="th-price">Price / bid</th><th id="th-when"><button class="th-sort" type="button" id="sort-auc" aria-pressed="false" title="Sort by Auction # (click again for SKU order)">Auction # <span aria-hidden="true">↕</span></button></th><th>Status</th><th>Link</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table></div>
+    </div>
+    </div>
+    <div data-pane="consignors" class="pane" hidden>
+    <div class="panel" id="consignors">
+        <div class="row" style="justify-content:space-between"><h2>Consignors</h2><span class="muted num" id="c-count"></span></div>
+        <input id="c-q" placeholder="Search consignors" aria-label="Search consignors">
+        <div class="cust-list" id="custList"></div>
+        <details id="c-add"><summary class="btn ghost sm" style="display:inline-block">+ Add a consignor</summary>
+        <form id="custForm" style="margin-top:12px" class="form" autocomplete="off">
+          <div class="f w4"><label for="c-name">Name</label><input id="c-name" required></div>
+          <div class="f w3"><label for="c-email">Email (their login)</label><input id="c-email" type="email" placeholder="name@email.com" required></div>
+          <div class="f w3"><label for="c-phone">Phone</label><input id="c-phone" type="tel" inputmode="tel" placeholder="(215) 555-0100"></div>
+          <div class="f"><label for="c-pay">Paid by</label><select id="c-pay"><option value="">Not set</option><option value="venmo">Venmo</option><option value="paypal">PayPal</option><option value="check">Check</option><option value="other">Other</option></select></div>
+          <div class="f w4"><label for="c-payto" id="c-payto-l">Payout details</label><input id="c-payto" placeholder="Venmo handle, PayPal email, or other details"></div>
+          <div class="f w4"><label for="c-mail">Mailing address (for checks)</label><input id="c-mail" placeholder="123 Main St, Wayne, PA 19087"></div>
+          <div class="f"><label for="c-payable">Carried-over payable ($)</label><input id="c-payable" type="number" step="0.01" min="0" value="0"></div>
+          <div class="f"><label for="c-pcs">PC Sportscards % <span class="muted">(staff only)</span></label><input id="c-pcs" type="number" step="0.5" min="0" max="100" placeholder="80 (standard)"></div>
+          <div class="f"><label for="c-fanpct">Fanatics % <span class="muted">(staff only)</span></label><input id="c-fanpct" type="number" step="0.5" min="0" max="100" placeholder="90 up to $200, 100 over"></div>
+          <div class="f"><label for="c-pcsbasis">PC % is of <span class="muted">(staff only)</span></label><select id="c-pcsbasis"><option value="">The sale price (standard)</option><option value="net">PC’s payout after fees</option></select></div>
+          <div class="f w6"><div class="row"><button class="btn" type="submit" id="c-save">Add consignor</button><button class="btn ghost" type="button" id="c-cancel" hidden>Cancel</button><span class="detect" id="c-msg"></span></div></div>
+        </form>
+        </details>
+      </div>
+    </div>
+    <div data-pane="payouts" class="pane" hidden>
+    <div class="panel" id="payouts">
+      <div class="row" style="justify-content:space-between"><h2>Payouts</h2><span class="muted num" id="p-total"></span></div>
+      <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
+        <div class="f" style="flex:0 0 200px"><label for="p-month">Pay sales through the end of</label><input id="p-month" type="month"></div>
+        <div class="muted" style="font-size:12px;flex:1 1 320px">Payouts go out around the 5th for everything that sold the month before, at the first sale price, even if the buyer hasn’t paid yet. Anything that sold after the month you pick waits for next month. Open a statement to untick a card or drop-off and hold it for next month. “Email” sends the customer their statement; “Mark paid” logs the payout and stamps every card with the payout month.</div>
+      </div>
+      <div class="tbl-wrap"><table class="btbl"><thead><tr><th>Consignor</th><th>Owed</th><th>Cards</th><th>Pays to</th><th>Last emailed</th><th></th></tr></thead><tbody id="p-body"></tbody></table></div>
+      <div class="detect" id="p-msg" role="status"></div>
+    </div>
+    <div class="panel" id="payhist">
+      <div class="row" style="justify-content:space-between"><h2>Payout history</h2><span class="muted num" id="ph-total"></span></div>
+      <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
+        <div class="f" style="flex:0 0 200px"><label for="ph-month">Payout month</label><select id="ph-month"></select></div>
+        <button class="btn ghost sm" type="button" id="ph-export">Download as Excel</button>
+      </div>
+      <div class="tbl-wrap"><table class="btbl"><thead><tr><th>Paid</th><th>Payout month</th><th>Consignor</th><th>Cards</th><th>Amount</th><th>Method</th><th>By</th><th></th></tr></thead><tbody id="ph-body"></tbody></table></div>
+    </div>
+    </div>
+    <div data-pane="tools" class="pane" hidden>
+    <div class="panel" id="tools-intro"><h2>Tools &amp; settings</h2><div class="muted" style="font-size:12px">Things you rarely need. Daily sync does most of this automatically now.</div></div>
+    <div class="panel" id="fanauc">
+      <div class="row" style="justify-content:space-between"><h2>Fanatics auction end dates</h2><span class="muted num" id="fa-count"></span></div>
+      <div class="muted" style="font-size:12px">Every weekly Auction # (like WA180 or 180) on a live or curating Fanatics card shows here. Vault and BIN cards don’t need a date and are left out. Enter when that auction ends, once, and every card in it shows “Live in auction · ends …” on the customer’s page. Cards you give that Auction # later pick up the date too.</div>
+      <div class="tbl-wrap"><table class="btbl"><thead><tr><th>Auction #</th><th>Cards</th><th>Ends</th><th></th></tr></thead><tbody id="fa-body"></tbody></table></div>
+      <div class="detect" id="fa-msg" role="status"></div>
+    </div>
+    <div class="panel" id="archive"><h2>Archive old paid-out cards</h2><div class="muted" style="font-size:12px">Daily sync archives cards a month after their payout. Use this to archive earlier ones by sale date.</div>
+      <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;">
+        <div class="f" style="flex:0 0 200px"><label for="ar-date">Archive paid-out cards sold through</label><input id="ar-date" type="date"></div>
+        <button class="btn ghost sm" type="button" id="ar-go">Archive</button>
+        <span class="muted" style="font-size:12px;flex:1 1 260px">Hides old paid-out cards from the card list and customers’ pages. They stay in the database and can be brought back from the Archived tab.</span>
+      </div>
+      <div class="detect" id="ar-msg" role="status"></div>
+    </div>
+    <div class="panel" id="morning"><h2>Morning check</h2><div class="muted" style="font-size:12px">The scheduled 9am check uses these. They send this tab to Fanatics or PC Sportscards (you need to be signed into the Wheelhouse accounts there), read what changed, and come straight back here with the results. You can run them yourself too.</div><div class="row"><button class="btn" type="button" id="auto-fan">Check Fanatics now</button><button class="btn" type="button" id="auto-pc">Check PC Sportscards now</button></div></div>
     <div class="panel" id="pcsort">
       <div class="row" style="justify-content:space-between"><h2>Sort PC Sportscards cards</h2><span class="muted num" id="ps-count"></span></div>
       <div class="muted" style="font-size:12px">New cards from the PC Sportscards export land here. Count out one customer’s drop-off (match it to your intake photo), tick those cards, and add them to that customer’s drop-off SKU.</div>
@@ -204,56 +278,7 @@
         </form>
       </details>
     </div>
-
-    <div class="panel" id="ledger">
-      <div id="ask-alert" class="notice ask" role="status" hidden></div>
-      <div class="row" style="justify-content:space-between"><h2 id="ledger-h">All consigned cards</h2><span class="muted num" id="count"></span></div>
-      <div class="tabs section-tabs" id="sections" role="group" aria-label="Customer cards or Wheelhouse inventory">
-        <button type="button" data-s="all" aria-pressed="true">All cards</button>
-        <button type="button" data-s="cust" aria-pressed="false">Customer consignments</button>
-        <button type="button" data-s="house" aria-pressed="false">Wheelhouse inventory</button>
-      </div>
-      <div class="tabs" id="views" role="group" aria-label="Which cards to list">
-        <button type="button" data-v="play" aria-pressed="true">In play</button>
-        <button type="button" data-v="paid" aria-pressed="false">Paid out</button>
-        <button type="button" data-v="batch" aria-pressed="false">By batch</button>
-        <button type="button" data-v="all" aria-pressed="false">Everything</button>
-        <button type="button" data-v="archived" aria-pressed="false">Archived</button>
-        <button type="button" data-v="removed" aria-pressed="false">Removed</button>
-      </div>
-      <div class="alert" id="needs" hidden></div>
-      <div class="bulkbar" id="bulkbar" hidden>
-        <b id="bb-n"></b>
-        <span class="grp"><select id="bb-cust" aria-label="Consignor to assign"></select><button class="btn sm" type="button" id="bb-cust-go">Assign</button></span>
-        <span class="grp"><select id="bb-st" aria-label="Status to set"><option value="curating">Being curated</option><option value="awaitprice">Awaiting price</option><option value="live">Live</option><option value="pending">Pending sale</option><option value="sold">Sold</option><option value="unsold">Unsold</option><option value="paid">Paid out</option><option value="returned">Returned to owner</option></select><button class="btn ghost sm" type="button" id="bb-st-go">Set status</button></span>
-        <span class="grp"><select id="bb-fmt" aria-label="Format to set"><option value="auction">Auction</option><option value="bin">Buy It Now</option></select><button class="btn ghost sm" type="button" id="bb-fmt-go">Set format</button></span>
-        <span class="grp"><input id="bb-auc" placeholder="Auction #" maxlength="40" spellcheck="false" style="width:110px" aria-label="Auction # to set"><button class="btn ghost sm" type="button" id="bb-auc-go">Set auction #</button></span>
-        <span class="grp"><select id="bb-batch" aria-label="Batch to add to"></select><button class="btn ghost sm" type="button" id="bb-batch-go">Add to batch</button></span>
-        <button class="btn ghost sm" type="button" id="bb-export" title="Download these cards as a spreadsheet with a Link column to fill in, then upload it under Import → Fanatics export + links">Export for links</button>
-        <button class="btn ghost sm" type="button" id="bb-del">Remove</button>
-        <button class="btn sm" type="button" id="bb-restore" hidden>Restore</button>
-        <button class="btn ghost sm" type="button" id="bb-arch" hidden title="Hide these paid-out cards from the card list and the customer’s page. You can bring them back from the Archived tab.">Archive</button>
-        <button class="btn sm" type="button" id="bb-unarch" hidden>Unarchive</button>
-        <button class="btn ghost sm" type="button" id="bb-purge" hidden>Delete for good</button>
-        <button class="btn ghost sm" type="button" id="bb-clear">Clear selection</button>
-      </div>
-      <div class="detect" id="ledger-msg" role="status"></div>
-      <div class="filters">
-        <input id="f-q" placeholder="Search SKU, cert #, card or item #" aria-label="Search cards">
-        <select id="f-cust" aria-label="Filter by consignor"></select>
-        <select id="f-plat" aria-label="Filter by platform"><option value="">All auction houses</option><option value="fan">Fanatics Collect</option><option value="pcs">PC Sportscards (eBay)</option><option value="store">In store</option><option value="goldin">Goldin</option><option value="other">Other</option></select>
-        <select id="f-st" aria-label="Filter by status"><option value="">All statuses</option><option value="curating">Being curated</option><option value="awaitprice">Awaiting price</option><option value="live">Live</option><option value="pending">Pending sale</option><option value="sold">Sold</option><option value="unsold">Unsold</option><option value="paid">Paid out</option><option value="returned">Returned to owner</option></select>
-        <select id="f-batch" aria-label="Filter by batch"></select>
-        <select id="f-added" aria-label="Filter by when added"><option value="">Added any time</option><option value="1h">Added in the last hour</option><option value="today">Added today</option><option value="7d">Added this week</option></select>
-        <button class="btn ghost sm" type="button" id="f-clear" hidden>Clear filters · show all cards</button>
-      </div>
-
-      <div class="tbl-wrap"><table>
-        <thead><tr><th><input type="checkbox" id="selAll" aria-label="Select all cards shown"></th><th>SKU</th><th>Consignor</th><th>Platform</th><th>Card</th><th>Grade</th><th>Format</th><th id="th-price">Price / bid</th><th id="th-when"><button class="th-sort" type="button" id="sort-auc" aria-pressed="false" title="Sort by Auction # (click again for SKU order)">Auction # <span aria-hidden="true">↕</span></button></th><th>Status</th><th>Link</th><th></th></tr></thead>
-        <tbody id="tbody"></tbody>
-      </table></div>
-    </div>
-
+    <div class="panel" id="clearout"><h2>Clear out sold cards</h2><div class="muted" style="font-size:12px">Moves every Sold, Paid and Archived card to the Removed tab. Customers stop seeing them; you can restore any card from the Removed tab on the Cards tab.</div><div class="row"><button class="btn ghost" type="button" id="co-go">Clear out sold cards</button><span class="detect" id="co-msg" role="status"></span></div></div>
     <div class="panel" id="team">
       <div class="row" style="justify-content:space-between"><h2>Staff access</h2><span class="muted" style="font-size:12px">People on this list can sign in here and edit everything.</span></div>
       <div class="staff-mgr" id="staffList"></div>
@@ -263,6 +288,7 @@
         <span class="detect" id="s-msg"></span>
       </form>
     </div>
+    </div>
   </section>
 
   <!-- CUSTOMER PREVIEW -->
@@ -271,6 +297,6 @@
 </div></main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script type="module" src="assets/staff.js?v=20261230173313"></script>
+<script type="module" src="assets/staff.js?v=20261230125636"></script>
 </body>
 </html>
