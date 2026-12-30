@@ -1,5 +1,5 @@
 // Staff app: consignors, listings, batches, imports and bulk edits, all synced live through Firestore.
-import { db, logout } from "./firebase.js?v=20261230135652";
+import { db, logout } from "./firebase.js?v=20261230165631";
 import {
   collection, doc, onSnapshot, getDoc, getDocs, query, where, orderBy, limit,
   writeBatch, runTransaction, setDoc, updateDoc, deleteDoc, serverTimestamp
@@ -10,10 +10,10 @@ import {
   isLot, lotLine, cardDetailHtml, createModal, loadFullPhoto, cardPayout,
   isDropoff, ITEM_STAT, dropoffSummary, itemShare, itemPct, shareText, cardSplit, splitLine, splitOf, askMinText,
   statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver
-} from "./ui.js?v=20261230135652";
-import { setupGate, gateMarkup } from "./gate.js?v=20261230135652";
-import { emailSend, contact } from "./firebase-config.js?v=20261230135652";
-import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230135652";
+} from "./ui.js?v=20261230165631";
+import { setupGate, gateMarkup } from "./gate.js?v=20261230165631";
+import { emailSend, contact } from "./firebase-config.js?v=20261230165631";
+import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230165631";
 
 /* ---------- state ---------- */
 // Cards still in play (being curated, live, sold-unpaid, unsold) stay synced live. Paid-out and returned
@@ -964,6 +964,18 @@ detail.body.addEventListener("click", async e => {
     const l = S.all.find(x => x.id === openCard); if (!l) return;
     e.target.disabled = true;
     try { const bt = l.batch ? batchById(l.batch) : null; await openReceipt(bt, { lot: l }); } finally { e.target.disabled = false; }
+    return;
+  }
+  // A cancelled PC sale whose relist can't be matched automatically: staff close it by hand.
+  // "Customer was already paid" also records it as a reversal Wheelhouse absorbs, so the customer still sees it as paid.
+  if (e.target.dataset.relistDone != null || e.target.dataset.relistPaid != null) {
+    const l = S.all.find(x => x.id === openCard); if (!l) return;
+    const paid = e.target.dataset.relistPaid != null, i = +(paid ? e.target.dataset.relistPaid : e.target.dataset.relistDone), x = l.items[i];
+    if (!x || x.status !== "cancelled" || x.relistedAs) return;
+    const extra = paid && !x.reversal ? { reversal: { date: today(), amount: Math.round((itemShare(x, custById(l.cust), l) || 0) * 100) / 100, deduct: false } } : {};
+    const items = l.items.map((y, k) => k === i ? { ...y, relistedAs: "manual", relistHandledAt: now(), ...extra } : y);
+    const ok = await guarded($("#dx-msg"), async () => { await commit([upd(l.id, dropPatch(items))]); return true; });
+    if (ok) { Object.assign(l, dropPatch(items)); openDropDetail(l); $("#dx-msg").textContent = paid ? "Marked as already paid. Wheelhouse absorbs it and keeps the relist." : "Relist marked as handled."; }
     return;
   }
   if (e.target.dataset.rev != null) {
