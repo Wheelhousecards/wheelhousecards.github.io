@@ -1,5 +1,5 @@
 // Staff app: consignors, listings, batches, imports and bulk edits, all synced live through Firestore.
-import { db, logout } from "./firebase.js?v=20261230174205";
+import { db, logout } from "./firebase.js?v=20261230174952";
 import {
   collection, doc, onSnapshot, getDoc, getDocs, query, where, orderBy, limit,
   writeBatch, runTransaction, setDoc, updateDoc, deleteDoc, serverTimestamp
@@ -10,10 +10,10 @@ import {
   isLot, lotLine, cardDetailHtml, createModal, loadFullPhoto, cardPayout,
   isDropoff, ITEM_STAT, dropoffSummary, itemShare, itemPct, shareText, cardSplit, splitLine, splitOf, askMinText,
   statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver, soldCompsUrl
-} from "./ui.js?v=20261230174205";
-import { setupGate, gateMarkup } from "./gate.js?v=20261230174205";
-import { emailSend, contact } from "./firebase-config.js?v=20261230174205";
-import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230174205";
+} from "./ui.js?v=20261230174952";
+import { setupGate, gateMarkup } from "./gate.js?v=20261230174952";
+import { emailSend, contact } from "./firebase-config.js?v=20261230174952";
+import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230174952";
 
 /* ---------- state ---------- */
 // Cards still in play (being curated, live, sold-unpaid, unsold) stay synced live. Paid-out and returned
@@ -2740,9 +2740,10 @@ function openOutbox() {
   obBox.open(`<div style="display:grid;gap:12px">
     <h2>Emails to send</h2>
     <label class="itype" style="padding:8px 10px;${testMode() ? "background:var(--gold-soft);" : ""}"><input type="checkbox" id="ob-test"${testMode() ? " checked" : ""}><span><b>Test mode</b><small>${testMode() ? `On: Send all goes only to ${esc(contact.email)}, labeled with who it was for. Customers get nothing, and the emails stay here for when you go live.` : "Off: Send all emails the customers."}</small></span></label>
-    ${items.length ? `<p class="muted" style="margin:0;font-size:13px">Untick any you don’t want to send now (they stay here). Click a subject to preview it.${testMode() ? "" : ` Each goes to the customer with a copy to ${esc(contact.email)}.`}</p>
+    ${items.length ? `<p class="muted" style="margin:0;font-size:13px">Untick any you don’t want to send now (they stay here), or click “Don’t send this one” to remove it for good. Click a subject to preview it.${testMode() ? "" : ` Each goes to the customer with a copy to ${esc(contact.email)}.`}</p>
     <ul class="ob-list" style="list-style:none;margin:0;padding:0;display:grid;gap:8px">${items.map(it => `<li data-k="${esc(it.key)}" style="border:1px solid #e3e6ea;border-radius:8px;padding:8px 10px;display:grid;gap:4px">
       <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-ob="${esc(it.key)}"${obSkip.has(it.key) ? "" : " checked"}><span><b>${esc(it.kind)}</b> · ${esc(it.c.name)} <span class="code">${esc(it.c.code || "")}</span> · ${esc(it.what)}<br><button class="linkbtn" type="button" data-obprev="${esc(it.key)}">${esc(it.m.subject)}</button></span></label>
+      <div><button class="linkbtn" type="button" data-obdrop="${esc(it.key)}" style="font-size:12px;color:var(--muted)">Don’t send this one</button></div>
       <iframe hidden data-obframe="${esc(it.key)}" title="Preview" style="width:100%;height:420px;border:1px solid #ccc;border-radius:6px;background:#e9ebee"></iframe></li>`).join("")}</ul>
     <div class="row">${canSend() ? `<button class="btn" type="button" id="ob-send">${testMode() ? "Send test to consignment@" : "Send all"} (${items.filter(i => !obSkip.has(i.key)).length})</button>` : '<span class="need">Sending from the app isn’t set up.</span>'}<button class="btn ghost" type="button" id="ob-close">Close</button><span class="detect" id="ob-msg" role="status"></span></div>`
     : `<p class="muted">Nothing to send right now. Sold notices, price requests, reminders and receipts show up here after a Fanatics sync or when you log a drop-off.</p><div class="row"><button class="btn ghost" type="button" id="ob-close">Close</button></div>`}
@@ -2757,6 +2758,15 @@ function openOutbox() {
   });
   $("#ob-close", body).addEventListener("click", () => obBox.close());
   body.addEventListener("change", e => { const k = e.target.dataset.ob; if (!k) return; e.target.checked ? obSkip.delete(k) : obSkip.add(k); const b = $("#ob-send", body); if (b) b.textContent = `${testMode() ? "Send test to consignment@" : "Send all"} (${items.filter(i => !obSkip.has(i.key)).length})`; });
+  // Don't send: mark it handled without emailing, so it leaves the list for good (asks once to confirm).
+  body.addEventListener("click", async e => {
+    const k = e.target.dataset.obdrop; if (!k) return;
+    const it = find(k); if (!it) return;
+    if (e.target.dataset.armed !== "1") { e.target.dataset.armed = "1"; e.target.textContent = "Click again to remove it without sending"; e.target.style.color = "var(--fan)"; return; }
+    e.target.disabled = true;
+    try { await it.onSent(); obSkip.add(k); body.querySelector(`li[data-k="${CSS.escape(k)}"]`)?.remove(); const m = $("#ob-msg", body); if (m) m.textContent = `Removed the ${it.kind.toLowerCase()} email for ${it.c.name}. It won’t be sent.`; const left = outboxItems(), b = $("#ob-send", body); if (b) b.textContent = `${testMode() ? "Send test to consignment@" : "Send all"} (${left.filter(i => !obSkip.has(i.key)).length})`; render(); }
+    catch (err) { console.error(err); e.target.disabled = false; e.target.textContent = "Couldn’t remove it. Try again."; }
+  });
   body.addEventListener("click", e => { const k = e.target.dataset.obprev; if (!k) return; const f = body.querySelector(`[data-obframe="${CSS.escape(k)}"]`); if (!f) return; if (f.hidden) f.srcdoc = find(k).m.html(""); f.hidden = !f.hidden; });
   $("#ob-send", body)?.addEventListener("click", async e => {
     const go = items.filter(i => !obSkip.has(i.key)); if (!go.length) return;
