@@ -597,7 +597,7 @@ function fmtPhone(v) {
 }
 let editingCust = "";
 function resetCustForm() {
-  editingCust = ""; ["#c-name", "#c-email", "#c-phone", "#c-pay", "#c-payto", "#c-mail", "#c-payable", "#c-pcs", "#c-fanpct", "#c-pcsbasis"].forEach(s => { $(s).value = ""; }); $("#c-payable").value = "0"; syncPayHint();
+  editingCust = ""; $("#c-email").required = true; ["#c-name", "#c-email", "#c-phone", "#c-pay", "#c-payto", "#c-mail", "#c-payable", "#c-pcs", "#c-fanpct", "#c-pcsbasis"].forEach(s => { $(s).value = ""; }); $("#c-payable").value = "0"; syncPayHint();
   $("#c-save").textContent = "Add consignor"; $("#c-cancel").hidden = true;
 }
 $("#c-phone").addEventListener("blur", e => { e.target.value = fmtPhone(e.target.value); });
@@ -606,8 +606,9 @@ $("#custForm").addEventListener("submit", async e => {
   const say = t => { $("#c-msg").textContent = t; };
   const name = $("#c-name").value.trim(), email = $("#c-email").value.trim().toLowerCase(), phone = fmtPhone($("#c-phone").value);
   if (!name) return say("Enter the consignor’s name.");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return say("Enter a valid email. It’s what they use to sign in.");
-  const clash = S.customers.find(c => c.id !== editingCust && (c.email || "").toLowerCase() === email);
+  const houseEdit = !!editingCust && isHouse(custById(editingCust)); // Wheelhouse Inventory never signs in, so it has no email
+  if (!houseEdit && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return say("Enter a valid email. It’s what they use to sign in.");
+  const clash = email && S.customers.find(c => c.id !== editingCust && (c.email || "").toLowerCase() === email);
   if (clash) return say(`${email} is already the login for ${clash.name}. Each consignor needs their own email.`);
   if (phone && phone.replace(/\D/g, "").length < 10) return say("Enter a 10-digit phone number, or leave it blank.");
   const r = 100;
@@ -647,7 +648,7 @@ $("#custList").addEventListener("click", e => {
   const v = e.target.dataset.view, ed = e.target.dataset.edit;
   if (v) { ui.cv = v; setMode("cust"); return; }
   if (ed) {
-    const c = custById(ed); editingCust = ed;
+    const c = custById(ed); editingCust = ed; $("#c-email").required = !isHouse(c);
     $("#c-name").value = c.name; $("#c-email").value = c.email || ""; $("#c-phone").value = c.phone || ""; 
     $("#c-pay").value = c.payMethod || ""; $("#c-payto").value = c.payTo || ""; $("#c-mail").value = c.mailing || ""; $("#c-payable").value = c.payable || 0; $("#c-pcs").value = c.pcsPct ?? ""; $("#c-fanpct").value = c.fanPct ?? ""; $("#c-pcsbasis").value = c.pcsBasis === "sale" ? "sale" : ""; syncPayHint();
     $("#c-save").textContent = `Save ${c.code}`; $("#c-cancel").hidden = false; $("#c-msg").textContent = ""; $("#c-name").focus();
