@@ -1,5 +1,5 @@
 // Staff app: consignors, listings, batches, imports and bulk edits, all synced live through Firestore.
-import { db, logout } from "./firebase.js?v=20261230174952";
+import { db, logout } from "./firebase.js?v=20261230175115";
 import {
   collection, doc, onSnapshot, getDoc, getDocs, query, where, orderBy, limit,
   writeBatch, runTransaction, setDoc, updateDoc, deleteDoc, serverTimestamp
@@ -10,10 +10,10 @@ import {
   isLot, lotLine, cardDetailHtml, createModal, loadFullPhoto, cardPayout,
   isDropoff, ITEM_STAT, dropoffSummary, itemShare, itemPct, shareText, cardSplit, splitLine, splitOf, askMinText,
   statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver, soldCompsUrl
-} from "./ui.js?v=20261230174952";
-import { setupGate, gateMarkup } from "./gate.js?v=20261230174952";
-import { emailSend, contact } from "./firebase-config.js?v=20261230174952";
-import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230174952";
+} from "./ui.js?v=20261230175115";
+import { setupGate, gateMarkup } from "./gate.js?v=20261230175115";
+import { emailSend, contact } from "./firebase-config.js?v=20261230175115";
+import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230175115";
 
 /* ---------- state ---------- */
 // Cards still in play (being curated, live, sold-unpaid, unsold) stay synced live. Paid-out and returned
@@ -2649,6 +2649,7 @@ async function runSync(rows) {
   try { await setDoc(doc(db, "meta", "sync"), summary); } catch (e) { console.error(e); }
   const line = p => `<li>SKU ${esc(p.target.sku)} · ${esc(custById(p.target.cust)?.name || "No consignor")} · ${esc(p.target.title.length > 60 ? p.target.title.slice(0, 58) + "…" : p.target.title)}${p.patch.status === "sold" ? ` · <b>${money(p.patch.price)}</b>` : ""}</li>`;
   const sec = (title, list, note = "") => list.length ? `<div><b>${title}</b>${note ? `<div class="muted" style="font-size:12px">${note}</div>` : ""}<ul class="ask-list">${list.slice(0, 40).map(line).join("")}${list.length > 40 ? `<li class="muted">and ${list.length - 40} more</li>` : ""}</ul></div>` : "";
+  const auto = await autoSendNotices();
   const ob = outboxItems();
   syncSay(`<h2>Fanatics sync done</h2>
     <p>Checked ${rows.length} Fanatics card${rows.length === 1 ? "" : "s"}. ${ups.length || created.length ? `Updated ${plural(ups.length)}${created.length ? ` and added ${plural(created.length)}` : ""} (undo from Recent imports in the import panel).` : "Nothing new to update."}</p>
@@ -2658,6 +2659,7 @@ async function runSync(rows) {
     ${created.length ? `<div><b>New consignor cards added (${created.length})</b><div class="muted" style="font-size:12px">Found in a consignor’s folder on Fanatics and added for that consignor.</div><ul class="ask-list">${created.slice(0, 40).map(x => `<li>SKU ${esc(x.sku)} · ${esc(x.c.name)} · ${esc(x.title.length > 60 ? x.title.slice(0, 58) + "…" : x.title)}</li>`).join("")}</ul></div>` : ""}
     ${other ? `<div class="muted">${other} other card${other === 1 ? "" : "s"} got a new auction #, end date or link.</div>` : ""}
     ${toArchive.length ? `<div class="muted">Archived ${plural(toArchive.length)} paid out more than a month ago (hidden from customers, still under Archived).</div>` : ""}
+    ${autoLine(auto)}
     ${notOnSite.length ? `<div class="muted">${notOnSite.length} listing${notOnSite.length === 1 ? "" : "s"} on Fanatics didn’t match a card on the site (for example Wheelhouse’s own cards). Use “Grab Fanatics links” and the import if you want to add them.</div>` : ""}
     <div class="row">${ob.length ? `<button class="btn" type="button" id="sync-ob">Review and send ${ob.length} email${ob.length === 1 ? "" : "s"}</button>` : '<span class="muted">No customer emails to send.</span>'}<button class="btn ghost" type="button" id="sync-close">Close</button></div>`);
   $("#sync-ob", syncBox.body)?.addEventListener("click", () => { syncBox.close(); openOutbox(); });
@@ -2733,6 +2735,19 @@ async function sendEmail(c, m) {
       : { to_email: c.email, to_name: c.name, subject: m.subject, message: m.body, html: m.html(""), reply_to: contact.email, bcc: contact.email } }) });
   if (!r.ok) throw new Error(await r.text());
 }
+// "Cards listed" and "Sold" emails go out on their own at the end of each Fanatics / PC sync, once Test mode is off.
+// Everything else (receipts, price requests, reminders, payouts) still waits in Emails to send for approval.
+const AUTO_KINDS = new Set(["Cards listed", "Sold"]);
+async function autoSendNotices() {
+  if (testMode() || !canSend()) return { sent: 0, failed: 0, off: true };
+  await new Promise(r => setTimeout(r, 1500)); // let the sync's own changes land first
+  let sent = 0, failed = 0;
+  for (const it of outboxItems().filter(i => AUTO_KINDS.has(i.kind))) {
+    try { await sendEmail(it.c, it.m); sent++; try { await it.onSent(); } catch (e) { console.error(e); } } catch (e) { console.error(e); failed++; }
+  }
+  return { sent, failed, off: false };
+}
+const autoLine = a => a.off ? "" : a.sent || a.failed ? `<div class="muted">${a.sent ? `Sent ${a.sent} “cards listed” / “sold” email${a.sent === 1 ? "" : "s"} to customers automatically.` : ""}${a.failed ? ` ${a.failed} didn’t go through and are waiting in Emails to send.` : ""}</div>` : "";
 const obBox = createModal(), obSkip = new Set();
 let confirmLive = false;
 function openOutbox() {
@@ -2967,6 +2982,7 @@ async function runPcSync(buf, name, given = null) {
   const st = k => plan.filter(p => p.act === "item" && p.patch?.status === k).length;
   const summary = { at: now(), by: me, rows: rows.length, added: r.added, items: r.items, lots: r.lots, sold: st("sold") + st("awaiting"), paid: st("paid"), unsold: st("unsold"), links: lk.n };
   try { await setDoc(doc(db, "meta", "pcsync"), summary); } catch (e) { console.error(e); }
+  const auto = await autoSendNotices();
   pcSay(`<h2>PC sync done</h2>
     <p>Read the newest ${Math.min(1000, rows.length).toLocaleString()} of ${rows.length.toLocaleString()} rows from PC Sportscards.</p>
     <ul class="ask-list">
@@ -2975,6 +2991,7 @@ async function runPcSync(buf, name, given = null) {
       ${n("relist") ? `<li>${n("relist")} relist${n("relist") === 1 ? "" : "s"} matched to the original sale</li>` : ""}
       ${given?.links ? `<li><b>${lk.n}</b> eBay link${lk.n === 1 ? "" : "s"} added to customers’ cards${lk.pool ? ` (and ${lk.pool} to cards still to sort)` : ""}</li>` : ""}
     </ul>
+    ${autoLine(auto)}
     <div class="muted" style="font-size:12px">Undo it from Recent imports on the Intake tab if anything looks wrong.</div>
     <div class="row">${r.added ? '<button class="btn" type="button" id="pc-sort">Sort the new cards</button>' : ""}<button class="btn ghost" type="button" id="sync-close">Close</button></div>`);
   $("#pc-sort", syncBox.body)?.addEventListener("click", () => { syncBox.close(); reveal($("#pcsort")); });
