@@ -2878,14 +2878,14 @@ async function pcGrab(cfg) {
   const w = A ? null : window.open(cfg.PAGE + "#pcsync", "whpcsync");
   if (!A && !w) { alert("Your browser blocked the Wheelhouse tab. Allow pop-ups for app.pcsportscards.com and click PC sync again."); return; }
   const send = msg => { if (A) location.href = A.back + "#whpc=" + encodeURIComponent(JSON.stringify({ n: A.n, ...msg })); else w.postMessage(msg, cfg.SITE); };
-  // 1. Catch the Export All spreadsheet before it downloads.
+  /* 1. Catch the Export All spreadsheet before it downloads. */
   const oc = URL.createObjectURL, ac = HTMLAnchorElement.prototype.click; let blob = null, name = "";
   URL.createObjectURL = function (b) { if (b instanceof Blob) blob = b; return oc.call(URL, b); };
   HTMLAnchorElement.prototype.click = function () { if (/^blob:/.test(this.href) && blob) { name = this.download || "My_Consignments_Export.xlsx"; return; } return ac.call(this); };
   document.title = "PC sync: exporting…"; btn.click();
   for (let i = 0; i < 120 && !name; i++) await sleep(500);
   URL.createObjectURL = oc; HTMLAnchorElement.prototype.click = ac;
-  // 2. Read the newest rows of the spreadsheet right here (the whole file is too big to pass along).
+  /* 2. Read the newest rows of the spreadsheet right here (the whole file is too big to pass along). */
   let rows = null;
   try {
     const buf = new Uint8Array(await blob.arrayBuffer()), dv = new DataView(buf.buffer);
@@ -2910,7 +2910,7 @@ async function pcGrab(cfg) {
     const h = rows[0] || [];
     h.forEach((name, i) => { if (/date/i.test(String(name))) rows.slice(1).forEach(r => { if (typeof r[i] === "number" && r[i] > 20000) r[i] = new Date(Math.round((r[i] - 25569) * 864e5)).toISOString(); }); });
   } catch (err) { rows = null; }
-  // 3. The eBay link for each of the newest cards, from the table (25 a page, newest first).
+  /* 3. The eBay link for each of the newest cards, from the table (25 a page, newest first). */
   const links = {};
   const scrape = () => document.querySelectorAll("tbody tr").forEach(tr => { const a = tr.querySelector('a[href*="/inventory/"]'), eb = tr.querySelector('a[href*="ebay.com/itm/"]'); const id = a && (a.href.match(/inventory\/(\d+)/) || [])[1]; if (id && eb) links[id] = eb.href.split("?")[0]; });
   scrape();
@@ -2921,7 +2921,7 @@ async function pcGrab(cfg) {
     for (let k = 0; k < 20 && document.querySelector("tbody tr")?.innerText === first; k++) await sleep(150);
     scrape(); document.title = `PC sync: reading links, page ${i + 2}`;
   }
-  // 4. Hand it to the staff app.
+  /* 4. Hand it to the staff app. */
   if (!A) { let ready = false; window.addEventListener("message", ev => { if (ev.origin === cfg.SITE && ev.data && ev.data.t === "wh-pc-ready") ready = true; });
     for (let t = 0; !ready && t < 300; t++) { try { w.postMessage({ t: "wh-pc-hello" }, cfg.SITE); } catch (x) {} await sleep(1000); }
     if (!ready) { document.title = "PC sync: Wheelhouse tab didn't answer"; return; } }
