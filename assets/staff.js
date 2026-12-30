@@ -1,5 +1,5 @@
 // Staff app: consignors, listings, batches, imports and bulk edits, all synced live through Firestore.
-import { db, logout } from "./firebase.js?v=20261230175115";
+import { db, logout } from "./firebase.js?v=20261230175349";
 import {
   collection, doc, onSnapshot, getDoc, getDocs, query, where, orderBy, limit,
   writeBatch, runTransaction, setDoc, updateDoc, deleteDoc, serverTimestamp
@@ -10,10 +10,10 @@ import {
   isLot, lotLine, cardDetailHtml, createModal, loadFullPhoto, cardPayout,
   isDropoff, ITEM_STAT, dropoffSummary, itemShare, itemPct, shareText, cardSplit, splitLine, splitOf, askMinText,
   statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver, soldCompsUrl
-} from "./ui.js?v=20261230175115";
-import { setupGate, gateMarkup } from "./gate.js?v=20261230175115";
-import { emailSend, contact } from "./firebase-config.js?v=20261230175115";
-import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230175115";
+} from "./ui.js?v=20261230175349";
+import { setupGate, gateMarkup } from "./gate.js?v=20261230175349";
+import { emailSend, contact } from "./firebase-config.js?v=20261230175349";
+import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230175349";
 
 /* ---------- state ---------- */
 // Cards still in play (being curated, live, sold-unpaid, unsold) stay synced live. Paid-out and returned
@@ -379,8 +379,13 @@ function bellItems() {
   if (unsorted) out.push({ n: 1, title: `${unsorted.toLocaleString()} PC Sportscards card${unsorted === 1 ? "" : "s"} to sort`, sub: "Assign them to each customer’s drop-off SKU.", go: "pcsort", goText: "Sort them" });
   const waitPc = S.active.filter(l => isDropoff(l) && l.plat === "pcs" && l.status !== "removed" && l.expected && (l.items || []).filter(x => x.url).length < l.expected && daysSince(l.dropDate) <= 45);
   if (waitPc.length) out.push({ n: 0, title: `${waitPc.length} PC drop-off${waitPc.length === 1 ? "" : "s"} waiting on PC Sportscards to list cards`, sub: "The morning check matches new PC listings to each drop-off’s photo and adds the eBay links.", list: waitPc.slice(0, 8).map(l => ({ id: l.id, text: `${l.sku} · ${custById(l.cust)?.name || ""} · ${(l.items || []).filter(x => x.url).length} of ${l.expected} listed` })), more: waitPc.length - 8 });
-  const ob = outboxItems().length;
-  if (ob) out.push({ n: ob, title: `${ob} customer email${ob === 1 ? "" : "s"} ready to send`, sub: "Sold notices, price requests, reminders and receipts. One click sends them all.", go: "sync", goText: "Open Emails to send" });
+  // Emails JT assesses one by one: 3-day price reminders and 30-day "lower the price?" (each gets its own notification).
+  const obAll = outboxItems();
+  const rems = obAll.filter(i => i.kind === "Price reminder"), stale = obAll.filter(i => i.kind === "Lower price?");
+  if (rems.length) out.push({ n: rems.length, title: `${rems.length === 1 ? "A customer hasn’t" : `${rems.length} customers haven’t`} sent an asking price yet`, sub: "A reminder email is ready. Look it over in Emails to send, then send it or click “Don’t send this one”.", list: rems.slice(0, 8).map(i => ({ id: "", text: `${i.c.name} · ${i.what}` })), more: rems.length - 8, go: "sync", goText: "Open Emails to send" });
+  if (stale.length) out.push({ n: stale.length, title: `Buy It Now cards unsold 30+ days for ${stale.length === 1 ? "1 customer" : `${stale.length} customers`}`, sub: "A “lower the price?” email is ready for each. Look them over in Emails to send.", list: stale.slice(0, 8).map(i => ({ id: "", text: `${i.c.name} · ${i.what}` })), more: stale.length - 8, go: "sync", goText: "Open Emails to send" });
+  const ob = obAll.length - rems.length - stale.length;
+  if (ob) out.push({ n: ob, title: `${ob} customer email${ob === 1 ? "" : "s"} ready to send`, sub: "Receipts and price requests (plus any listed / sold emails while Test mode is on).", go: "sync", goText: "Open Emails to send" });
   if (!S.lastPcSync || daysSince(S.lastPcSync.at) >= 3.5) out.push({ n: 0, title: S.lastPcSync ? "PC sync hasn’t run since " + fmtDay(S.lastPcSync.at.slice(0, 10)) : "PC sync hasn’t run yet", sub: "Click the PC sync bookmark on PC Sportscards’ Consignment page (Wheelhouse account).", go: "sync", goText: "Show me" });
   if (!S.lastSync || daysSince(S.lastSync.at) >= 1.5) out.push({ n: 0, title: S.lastSync ? "Fanatics sync hasn’t run since " + fmtDay(S.lastSync.at.slice(0, 10)) : "Fanatics sync hasn’t run yet", sub: "Click the Fanatics sync bookmark on fanaticscollect.com.", go: "sync", goText: "Show me" });
   if (new Date().getDate() <= 10) {
@@ -396,7 +401,7 @@ function renderBell() {
   $("#bell").setAttribute("aria-label", n ? `Notifications: ${n} need attention` : "Notifications: all caught up");
   $("#bell-panel").innerHTML = `<div class="bell-h">Needs your attention</div>` + (items.length ? items.map(it => `<div class="bell-item">
       <div class="bell-t">${esc(it.title)}</div>${it.sub ? `<div class="muted" style="font-size:12px">${esc(it.sub)}</div>` : ""}
-      ${it.list ? `<ul>${it.list.map(x => `<li><button class="linkbtn" type="button" data-open="${x.id}">${esc(x.text)}</button></li>`).join("")}${it.more > 0 ? `<li class="muted">and ${it.more} more</li>` : ""}</ul>` : ""}
+      ${it.list ? `<ul>${it.list.map(x => `<li>${x.id ? `<button class="linkbtn" type="button" data-open="${x.id}">${esc(x.text)}</button>` : esc(x.text)}</li>`).join("")}${it.more > 0 ? `<li class="muted">and ${it.more} more</li>` : ""}</ul>` : ""}
       ${it.go ? `<button class="btn ghost sm" type="button" data-bell-go="${it.go}">${esc(it.goText)}</button>` : ""}</div>`).join("") : '<div class="muted" style="padding:10px 0">All caught up.</div>');
 }
 const bellClose = () => { $("#bell-panel").hidden = true; $("#bell").setAttribute("aria-expanded", "false"); };
@@ -2911,7 +2916,7 @@ function renderToday() {
   const box = $("#todo"); if (!box || box.contains(document.activeElement)) return;
   box.innerHTML = items.length ? items.map(it => `<div class="todo-item${it.n ? "" : " quiet"}">
       <div><div class="bell-t">${esc(it.title)}</div>${it.sub ? `<div class="muted" style="font-size:12px">${esc(it.sub)}</div>` : ""}
-      ${it.list ? `<ul>${it.list.map(x => `<li><button class="linkbtn" type="button" data-open="${x.id}">${esc(x.text)}</button></li>`).join("")}${it.more > 0 ? `<li class="muted">and ${it.more} more</li>` : ""}</ul>` : ""}</div>
+      ${it.list ? `<ul>${it.list.map(x => `<li>${x.id ? `<button class="linkbtn" type="button" data-open="${x.id}">${esc(x.text)}</button>` : esc(x.text)}</li>`).join("")}${it.more > 0 ? `<li class="muted">and ${it.more} more</li>` : ""}</ul>` : ""}</div>
       ${it.go ? `<button class="btn ${it.n ? "" : "ghost "}sm" type="button" data-bell-go="${it.go}">${esc(it.goText)}</button>` : ""}</div>`).join("")
     : '<div class="muted" style="padding:6px 0">All caught up. Nothing needs you right now.</div>';
 }
