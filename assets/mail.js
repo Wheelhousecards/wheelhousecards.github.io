@@ -1,7 +1,7 @@
 // Branded HTML emails (the Wheelhouse layout: logo, dashed rules, big centered greeting, "Please note" payout terms).
 // Every email also keeps a plain-text version: it's what "Open in email app" uses, and what EmailJS sends
 // until the template body is switched to {{{html}}}.
-import { esc, money, splitOf, PLAT } from "./ui.js?v=20261230165631";
+import { esc, money, splitOf, PLAT } from "./ui.js?v=20261230172003";
 
 export const SITE = "https://wheelhousecards.github.io/consignment";
 export const STAFF_SITE = "https://wheelhousecards.github.io/consignment/staff";
@@ -17,7 +17,7 @@ export function rateNotes(c, plats, { calc = false, basis = null, only = null } 
   if (plats.includes("fan")) {
     if (pctSet(c?.fanPct)) out.push(`Cards sold on Fanatics Collect are paid out to owner at ${pct(c.fanPct)} of the final sale price.`);
     else {
-      if (only !== "bin") out.push(calc ? "Fanatics Collect auctions: 100% of the hammer price over $200; 10% consignment fee at $200 or below."
+      if (only !== "bin") out.push(calc ? "Fanatics Collect auctions: 100% of the hammer price over $200; 10% consignment fee at $200 or below hammer price."
         : "Cards sold at auction with a final bid/hammer price over $200 will be paid out to owner at 100% of that hammer price. Cards with a bid/auction hammer price of $200 or below will be subject to a 10% consignment fee paid to Wheelhouse.");
       out.push(calc ? "Fanatics Collect Buy It Now: 10% consignment fee." : "Cards sold as “Buy It Now” will be subject to a 10% consignment fee paid to the resale platform/Wheelhouse.");
     }
@@ -26,7 +26,6 @@ export function rateNotes(c, plats, { calc = false, basis = null, only = null } 
   if (plats.includes("pcs")) {
     const b = basis || c?.pcsBasis || "sale";
     out.push(`${calc ? "PC Sportscards: " : "Cards sold through PC Sportscards are paid out to owner at "}${pct(splitOf(c, "pcsRate"))} of ${b === "net" ? "the sale price after PC Sportscards’ selling fees" : "the final sale price"}.`);
-    if (!calc) out.push("Cards that don’t sell are not charged anything.");
   }
   if (plats.includes("store")) out.push(`${calc ? "In-store sales: " : "Cards sold in a Wheelhouse store are paid out to owner at "}${pct(splitOf(c, "rate"))} of the sale price.`);
   if (!calc) out.push("Proceeds are paid out once a month, around the 5th, for every card that sold the month before, subject to bidder payment.");
