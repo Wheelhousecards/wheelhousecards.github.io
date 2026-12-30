@@ -1,5 +1,5 @@
 // Staff app: consignors, listings, batches, imports and bulk edits, all synced live through Firestore.
-import { db, logout } from "./firebase.js?v=20261230125636";
+import { db, logout } from "./firebase.js?v=20261230135652";
 import {
   collection, doc, onSnapshot, getDoc, getDocs, query, where, orderBy, limit,
   writeBatch, runTransaction, setDoc, updateDoc, deleteDoc, serverTimestamp
@@ -10,10 +10,10 @@ import {
   isLot, lotLine, cardDetailHtml, createModal, loadFullPhoto, cardPayout,
   isDropoff, ITEM_STAT, dropoffSummary, itemShare, itemPct, shareText, cardSplit, splitLine, splitOf, askMinText,
   statementHtml, monthLabel, monthKey, monthEnd, lastMonthKey, auctionOver
-} from "./ui.js?v=20261230125636";
-import { setupGate, gateMarkup } from "./gate.js?v=20261230125636";
-import { emailSend, contact } from "./firebase-config.js?v=20261230125636";
-import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230125636";
+} from "./ui.js?v=20261230135652";
+import { setupGate, gateMarkup } from "./gate.js?v=20261230135652";
+import { emailSend, contact } from "./firebase-config.js?v=20261230135652";
+import { layout, rateNotes, btn, small, box, stmtTable, cardList, questions, textNotes } from "./mail.js?v=20261230135652";
 
 /* ---------- state ---------- */
 // Cards still in play (being curated, live, sold-unpaid, unsold) stay synced live. Paid-out and returned
@@ -2587,22 +2587,61 @@ async function runSync(rows) {
   if (Object.keys(add).length) { try { const ends = { ...(S.fanEnds || {}), ...add }; await setDoc(doc(db, "meta", "fanAuctions"), { ends, updatedAt: now() }); S.fanEnds = ends; } catch (e) { console.error(e); } }
   const before = ups.map(p => ({ id: p.target.id, before: Object.fromEntries(Object.keys(p.patch).map(k => [k, p.target[k] ?? null])) }));
   for (let i = 0; i < ups.length; i += 400) await commit(ups.slice(i, i + 400).map(p => upd(p.target.id, p.patch)));
-  await logImport({ kind: "fan", file: `Daily sync ${today()}`, created: [], updated: before });
+  // Cards in a consignor's folder on Fanatics (e.g. "Consignor: FD-01") that aren't on the site yet are added for that consignor.
+  // Wheelhouse's own folders are left alone. A card already on the site (same listing or same cert) is never added twice.
+  const fanKey = u => (String(u || "").match(/fanaticscollect\.com\/(weekly|premier|fixed|buy-now)\/([0-9a-z-]+)/i) || []).slice(1).join("/").toLowerCase();
+  const digitsOf = v => String(v || "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+  const haveUrl = new Set(S.all.filter(l => l.url && l.status !== "removed").map(l => fanKey(l.url)).filter(Boolean));
+  const haveCert = new Set(S.all.filter(l => l.status !== "removed" && digitsOf(l.cert)).map(l => digitsOf(l.cert)));
+  const newCards = [];
+  rows.forEach(r => {
+    const code = String(r[10] || "").trim().toUpperCase(), url = String(r[3] || "").split("?")[0], c = code && S.customers.find(x => (x.code || "").toUpperCase() === code && !isHouse(x));
+    const k = fanKey(url), cert = digitsOf(r[2]), title = String(r[0] || "").trim();
+    if (!c || !k || !title || haveUrl.has(k) || (cert && haveCert.has(cert))) return;
+    haveUrl.add(k); if (cert) haveCert.add(cert);
+    const bin = /\/buy-now\//i.test(url), st = String(r[8] || ""), pr = parseFloat(String(r[7] || "").replace(/[^0-9.]/g, "")), period = String(r[4] || "").toUpperCase();
+    const status = /^sold/i.test(st) ? "sold" : /^unsold/i.test(st) ? "unsold" : "live";
+    const STOPW = new Set(["the","rc","rookie","card","base","psa","sgc","bgs","cgc","gem","mint","nm","mt","ex","auth","dna","of","auto"]);
+    const wordsOf = t => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(x => x && !STOPW.has(x));
+    const have = new Set(wordsOf(title));
+    const twins = S.listings.filter(l => l.cust === c.id && l.plat === "fan" && !l.url && !isDropoff(l) && ["curating", "awaitprice", "live"].includes(l.status)).filter(l => { const w = wordsOf(l.title); return w.length >= 3 && w.filter(x => have.has(x)).length >= Math.max(3, Math.ceil(w.length * 0.8)); });
+    if (twins.length === 1) { newCards.push({ c, link: twins[0], data: null, url, cert: String(r[2] || "").trim(), st, pr, period, bin, r }); return; }
+    if (twins.length > 1) return; // more than one possible card: leave it for staff to sort out
+    newCards.push({ c, data: { cust: c.id, custEmail: emailOf(c.id), batch: "", plat: "fan", url, item: detect(url)?.item || "", title, grade: normGrade(String(r[1] || "")), cert: String(r[2] || "").trim(),
+      format: bin ? "bin" : "auction", price: isNaN(pr) ? null : pr, period: bin ? "BIN" : period, ends: bin ? "" : String(r[6] || "").slice(0, 10), status, soldDate: status === "sold" ? String(r[9] || "").slice(0, 10) || today() : "" } });
+  });
+  const created = [];
+  for (const nc of newCards) {
+    if (nc.link) {
+      const t = nc.link, status = /^sold/i.test(nc.st) ? "sold" : /^unsold/i.test(nc.st) ? "unsold" : "live";
+      const patch = { url: nc.url, item: detect(nc.url)?.item || "", status, format: nc.bin ? "bin" : "auction", ...(nc.bin ? { period: "BIN", ends: "" } : nc.period ? { period: nc.period, ends: String(nc.r[6] || "").slice(0, 10) } : {}),
+        ...(isNaN(nc.pr) ? {} : { price: nc.pr }), ...(status === "sold" ? { soldDate: String(nc.r[9] || "").slice(0, 10) || today() } : {}), ...(!digitsOf(t.cert) && nc.cert ? { cert: nc.cert } : {}) };
+      try { before.push({ id: t.id, before: Object.fromEntries(Object.keys(patch).map(k => [k, t[k] ?? null])) }); await commit([upd(t.id, patch)]); ups.push({ act: "update", target: t, patch }); } catch (e) { console.error(e); }
+      continue;
+    }
+    try {
+      const sku = pad6(await reserve("sku", 1, maxSku())), ref = doc(col("listings"));
+      await setDoc(ref, { ...nc.data, sku, added: now(), addedBy: me, updatedAt: serverTimestamp() });
+      S.topSku = Math.max(S.topSku || 0, parseInt(sku, 10)); created.push({ id: ref.id, status: nc.data.status, sku, c: nc.c, title: nc.data.title });
+    } catch (e) { console.error(e); }
+  }
+  await logImport({ kind: "fan", file: `Daily sync ${today()}`, created: created.map(x => ({ id: x.id, status: x.status })), updated: before });
   // Paid cards drop off customers' lists a month after their payout (they stay under Archived for staff).
   const toArchive = S.all.filter(l => l.status === "paid" && !isDropoff(l) && l.paidOut && daysSince(l.paidOut) > 31);
   for (let i = 0; i < toArchive.length; i += 400) await commit(toArchive.slice(i, i + 400).map(archivePatch));
   const sold = ups.filter(p => p.patch.status === "sold"), unsold = ups.filter(p => p.patch.status === "unsold"), live = ups.filter(p => p.patch.status === "live");
   const other = ups.length - sold.length - unsold.length - live.length;
-  const summary = { at: now(), by: me, checked: rows.length, sold: sold.length, unsold: unsold.length, live: live.length, other, archived: toArchive.length, notOnSite: notOnSite.length };
+  const summary = { at: now(), by: me, checked: rows.length, sold: sold.length, unsold: unsold.length, live: live.length, other, archived: toArchive.length, notOnSite: notOnSite.length, added: created.length };
   try { await setDoc(doc(db, "meta", "sync"), summary); } catch (e) { console.error(e); }
   const line = p => `<li>SKU ${esc(p.target.sku)} · ${esc(custById(p.target.cust)?.name || "No consignor")} · ${esc(p.target.title.length > 60 ? p.target.title.slice(0, 58) + "…" : p.target.title)}${p.patch.status === "sold" ? ` · <b>${money(p.patch.price)}</b>` : ""}</li>`;
   const sec = (title, list, note = "") => list.length ? `<div><b>${title}</b>${note ? `<div class="muted" style="font-size:12px">${note}</div>` : ""}<ul class="ask-list">${list.slice(0, 40).map(line).join("")}${list.length > 40 ? `<li class="muted">and ${list.length - 40} more</li>` : ""}</ul></div>` : "";
   const ob = outboxItems();
   syncSay(`<h2>Daily sync done</h2>
-    <p>Checked ${rows.length} Fanatics card${rows.length === 1 ? "" : "s"}. ${ups.length ? `Updated ${plural(ups.length)} (undo from Recent imports in the import panel).` : "Nothing new to update."}</p>
+    <p>Checked ${rows.length} Fanatics card${rows.length === 1 ? "" : "s"}. ${ups.length || created.length ? `Updated ${plural(ups.length)}${created.length ? ` and added ${plural(created.length)}` : ""} (undo from Recent imports in the import panel).` : "Nothing new to update."}</p>
     ${sec(`Sold (${sold.length})`, sold, "Marked sold at the hammer or Buy It Now price. The customer's share is worked out from it.")}
     ${sec(`Didn’t sell (${unsold.length})`, unsold, "Marked unsold. Relist them or return them to the customer.")}
     ${sec(`Now live (${live.length})`, live)}
+    ${created.length ? `<div><b>New consignor cards added (${created.length})</b><div class="muted" style="font-size:12px">Found in a consignor’s folder on Fanatics and added for that consignor.</div><ul class="ask-list">${created.slice(0, 40).map(x => `<li>SKU ${esc(x.sku)} · ${esc(x.c.name)} · ${esc(x.title.length > 60 ? x.title.slice(0, 58) + "…" : x.title)}</li>`).join("")}</ul></div>` : ""}
     ${other ? `<div class="muted">${other} other card${other === 1 ? "" : "s"} got a new auction #, end date or link.</div>` : ""}
     ${toArchive.length ? `<div class="muted">Archived ${plural(toArchive.length)} paid out more than a month ago (hidden from customers, still under Archived).</div>` : ""}
     ${notOnSite.length ? `<div class="muted">${notOnSite.length} listing${notOnSite.length === 1 ? "" : "s"} on Fanatics didn’t match a card on the site (for example Wheelhouse’s own cards). Use “Grab Fanatics links” and the import if you want to add them.</div>` : ""}
@@ -2717,21 +2756,71 @@ function renderSync() {
   const ls = $("#sync-last"); if (ls) ls.textContent = S.lastSync ? `Last run ${new Date(S.lastSync.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "Not run yet";
 }
 $("#ob-open")?.addEventListener("click", openOutbox);
+// Runs inside Fanatics Collect (from the Daily sync bookmark, or the morning check). Self-contained: no // comments inside,
+// because the bookmark squashes it onto one line.
+async function fanGrab(cfg) {
+  const SITE = cfg.SITE, PAGE = cfg.PAGE + "#sync", FC = "https://www.fanaticscollect.com";
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  if (!/(^|\.)fanaticscollect\.com$/.test(location.hostname)) { alert("Open fanaticscollect.com (signed in) first, then click Daily sync."); return; }
+  const AM = location.hash.match(/whauto=([^&]+)/); let A = null; try { A = AM ? JSON.parse(decodeURIComponent(AM[1])) : null; } catch (x) {}
+  const here = [...new Set([...document.querySelectorAll('a[href*="/weekly/"],a[href*="/premier/"],a[href*="/fixed/"],a[href*="/buy-now/"]')].map(a => FC + new URL(a.href).pathname))];
+  const w = A ? null : window.open(PAGE, "whsync");
+  if (!A && !w) { alert("Your browser blocked the Wheelhouse tab. Allow pop-ups for fanaticscollect.com and click Daily sync again."); return; }
+  /* On the Collection page: read every vault item (all pages), its live listing, and its consignor folder (e.g. Consignor: FD-01). */
+  const owner = {};
+  if (/^\/collection\/?$/.test(location.pathname)) {
+    const items = new Map();
+    for (let k = 0; k < 40 && !document.querySelector("tbody tr"); k++) await sleep(250);
+    const readRows = () => document.querySelectorAll("tbody tr").forEach(r => { const a = r.querySelector('a[href*="/collection/i/"]'); if (a) items.set(new URL(a.href).pathname, (r.innerText.match(/Consignor: ?([A-Z]{2,3}-\d{2,3})/) || [])[1] || ""); });
+    readRows();
+    for (let p = 0; p < 40; p++) {
+      const pg = [...document.querySelectorAll("button")].filter(b => !b.innerText.trim() && / of \d+/.test(b.closest("div")?.parentElement?.innerText || ""));
+      const nx = pg[pg.length - 1]; if (!nx || nx.disabled) break;
+      const first = document.querySelector("tbody tr")?.innerText; nx.click();
+      for (let k = 0; k < 40 && document.querySelector("tbody tr")?.innerText === first; k++) await sleep(200);
+      await sleep(300); readRows();
+    }
+    let n = 0;
+    for (const [path, code] of items) {
+      try {
+        const u = (await (await fetch(path, { credentials: "include" })).text()).replace(/\\"/g, '"');
+        const al = u.match(/"activeListing":\{"__typename":"CollectListing","id":"([^"]+)","listingType":"([A-Z_]+)"[^}]*?"slug":"([^"]+)"/);
+        const bo = u.match(/"activeBackOfficeListing":\{"__typename":"CollectListing","id":"([^"]+)","listingType":"([A-Z_]+)"[^}]*?"slug":"([^"]+)"/);
+        const url = al ? FC + "/" + (al[2] === "WEEKLY" ? "weekly" : al[2] === "PREMIER" ? "premier" : "buy-now") + "/" + al[1] + "/" + al[3] : bo ? FC + "/buy-now/" + bo[1] + "/" + bo[3] : "";
+        if (url) { here.push(url); if (code) owner[url] = code; }
+      } catch (x) {}
+      n++; document.title = "Reading your collection " + n + " of " + items.size;
+    }
+  }
+  const grab = async l => {
+    try {
+      const u = (await (await fetch(location.origin + new URL(l).pathname, { credentials: "include" })).text()).replace(/\\"/g, '"'), g = re => (u.match(re) || [])[1] || "";
+      const e = g(/"auctionEndsAt":"([^"]+)"/), st = g(/"status":"((?:BO_)?STATUS_[A-Z_]+)"/), sold = /SOLD/.test(st) && !/UNSOLD/.test(st);
+      const cents = re => { const v = g(re); return v ? (+v / 100).toFixed(2) : ""; }, sd = g(/"collectSales":\[\{[^\]]*?"soldDate":"([^"]+)"/);
+      const day = x => x ? new Date(x).toLocaleDateString("en-CA", { timeZone: "America/New_York" }) : "", bin = /\/buy-now\//.test(l);
+      return [(g(/<title>([^<]+)/).replace(/ on Fanatics Collect.*$/, "").replace(/ [|].*$/, "").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&")),
+        g(/"name":"Grade","value":"([^"]+)"/), g(/"name":"Certification number","value":"([^"]+)"/) || g(/"certNumber":"([^"]+)"/), l, g(/"shortName":"([A-Z]+\d+)"/), g(/"lotString":"[A-Z]+\d+ Lot: (\d+)"/), day(e),
+        sold ? (bin ? cents(/"collectSales":\[\{[^\]]*?"soldFor":\{"__typename":"Money","amountInCents":(\d+)/) : cents(/"currentBid":\{"__typename":"Money","amountInCents":(\d+)/)) : bin ? g(/"offers":\{[^}]*?"price":"?([\d.]+)/) : "",
+        sold ? "Sold" : /UNSOLD|PASSED|NOT_SOLD|EXPIRED/.test(st) ? "Unsold" : "Live", sold ? day(sd || e) : "", owner[l] || ""];
+    } catch (x) { return ["", "", "", l, "", "", "", "", "", "", owner[l] || ""]; }
+  };
+  if (A) {
+    const urls = [...new Set([...here, ...(A.urls || []).map(x => FC + new URL(x).pathname)])], rows = []; let n = 0;
+    for (const l of urls) { rows.push(await grab(l)); n++; document.title = "Wheelhouse check " + n + " of " + urls.length; }
+    location.href = A.back + "#whrows=" + encodeURIComponent(JSON.stringify({ n: A.n, rows })); return;
+  }
+  let started = false;
+  window.addEventListener("message", async ev => {
+    if (ev.origin !== SITE || !ev.data || ev.data.t !== "wh-urls" || started) return; started = true;
+    const urls = [...new Set([...here, ...ev.data.urls.map(x => FC + new URL(x).pathname)])], rows = []; let n = 0;
+    for (const l of urls) { rows.push(await grab(l)); n++; document.title = "Daily sync " + n + " of " + urls.length; if (n % 5 === 0) w.postMessage({ t: "wh-progress", n, of: urls.length }, SITE); }
+    w.postMessage({ t: "wh-rows", rows }, SITE); document.title = "Daily sync sent " + rows.length + " cards to Wheelhouse";
+  });
+  let tries = 0; const ping = setInterval(() => { if (started || ++tries > 300) { clearInterval(ping); return; } try { w.postMessage({ t: "wh-hello" }, SITE); } catch (x) {} }, 1000);
+}
 (() => {
-  const SITE_ORIGIN = location.origin;
-  const code = `(async()=>{const SITE=${JSON.stringify(SITE_ORIGIN)},PAGE=SITE+${JSON.stringify(location.pathname.includes("/consignment/") ? location.pathname.replace(/index\.html$/, "") : location.pathname)}+"#sync";
-if(!/(^|\\.)fanaticscollect\\.com$/.test(location.hostname)){alert("Open fanaticscollect.com (signed in) first, then click Daily sync.");return}
-const AM=location.hash.match(/whauto=([^&]+)/);let A=null;try{A=AM?JSON.parse(decodeURIComponent(AM[1])):null}catch(x){}
-const here=[...new Set([...document.querySelectorAll('a[href*="/weekly/"],a[href*="/premier/"],a[href*="/fixed/"],a[href*="/buy-now/"]')].map(a=>"https://www.fanaticscollect.com"+new URL(a.href).pathname))];
-const w=A?null:window.open(PAGE,"whsync");if(!A&&!w){alert("Your browser blocked the Wheelhouse tab. Allow pop-ups for fanaticscollect.com and click Daily sync again.");return}
-const grab=async l=>{try{const u=(await(await fetch(location.origin+new URL(l).pathname,{credentials:"include"})).text()).replace(/\\\\"/g,'"'),g=re=>(u.match(re)||[])[1]||"";const e=g(/"auctionEndsAt":"([^"]+)"/),st=g(/"status":"(STATUS_[A-Z_]+)"/),sold=/SOLD/.test(st)&&!/UNSOLD/.test(st),cents=re=>{const v=g(re);return v?(+v/100).toFixed(2):""},sd=g(/"collectSales":\\[\\{[^\\]]*?"soldDate":"([^"]+)"/),day=x=>x?new Date(x).toLocaleDateString("en-CA",{timeZone:"America/New_York"}):"",bin=/\\/buy-now\\//.test(l);
-return[(g(/<title>([^<]+)/).replace(/ on Fanatics Collect.*$/,"").replace(/ [|].*$/,"").replace(/&#x27;|&#39;/g,"'").replace(/&quot;/g,'"').replace(/&amp;/g,"&")),g(/"name":"Grade","value":"([^"]+)"/),g(/"name":"Certification number","value":"([^"]+)"/),l,g(/"shortName":"([A-Z]+\\d+)"/),g(/"lotString":"[A-Z]+\\d+ Lot: (\\d+)"/),day(e),sold?(bin?cents(/"collectSales":\\[\\{[^\\]]*?"soldFor":\\{"__typename":"Money","amountInCents":(\\d+)/):cents(/"currentBid":\\{"__typename":"Money","amountInCents":(\\d+)/)):bin?g(/"offers":\\{[^}]*?"price":"?([\\d.]+)/):"",sold?"Sold":/UNSOLD|PASSED|NOT_SOLD/.test(st)?"Unsold":"Live",sold?day(sd||e):""]}catch(x){return["","","",l,"","","","","",""]}};
-if(A){const urls=[...new Set([...here,...(A.urls||[]).map(x=>"https://www.fanaticscollect.com"+new URL(x).pathname)])],rows=[];let n=0;for(const l of urls){rows.push(await grab(l));n++;document.title="Wheelhouse check "+n+" of "+urls.length}location.href=A.back+"#whrows="+encodeURIComponent(JSON.stringify({n:A.n,rows}));return}
-let started=false;window.addEventListener("message",async ev=>{if(ev.origin!==SITE||!ev.data||ev.data.t!=="wh-urls"||started)return;started=true;
-const urls=[...new Set([...here,...ev.data.urls.map(x=>"https://www.fanaticscollect.com"+new URL(x).pathname)])],rows=[];let n=0;
-for(const l of urls){rows.push(await grab(l));n++;document.title="Daily sync "+n+" of "+urls.length;if(n%5===0)w.postMessage({t:"wh-progress",n,of:urls.length},SITE);}
-w.postMessage({t:"wh-rows",rows},SITE);document.title="Daily sync sent "+rows.length+" cards to Wheelhouse";});
-let tries=0;const ping=setInterval(()=>{if(started||++tries>300){clearInterval(ping);return}try{w.postMessage({t:"wh-hello"},SITE)}catch(x){}},1000);})()`;
+  const SITE = location.origin, PAGE = location.pathname.includes("/consignment/") ? location.pathname.replace(/index\.html$/, "") : location.pathname;
+  const code = `(${fanGrab.toString()})(${JSON.stringify({ SITE, PAGE: SITE + PAGE })})`;
   const el = $("#sync-bm"); if (!el) return;
   el.href = "javascript:" + encodeURIComponent(code.replace(/\n/g, ""));
   el.addEventListener("click", e => { e.preventDefault(); $("#sync-bm-msg").textContent = "Drag this button onto your bookmarks bar, then click the bookmark while you’re on fanaticscollect.com."; });
