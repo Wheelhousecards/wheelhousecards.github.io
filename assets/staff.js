@@ -54,7 +54,7 @@ const houseCust = () => S.customers.find(isHouse);
 async function ensureHouse() {
   const h = houseCust(); if (h) return h.id;
   const ref = doc(col("customers"));
-  await setDoc(ref, { name: "Wheelhouse (house inventory)", code: "WH-00", house: true, email: "", phone: "", payMethod: "", payTo: "", mailing: "", payable: 0, createdAt: serverTimestamp(), createdBy: me });
+  await setDoc(ref, { name: "Wheelhouse Inventory", code: "WH-00", house: true, email: "", phone: "", payMethod: "", payTo: "", mailing: "", payable: 0, createdAt: serverTimestamp(), createdBy: me });
   return ref.id;
 }
 const batchById = id => S.batches.find(b => b.id === id);
